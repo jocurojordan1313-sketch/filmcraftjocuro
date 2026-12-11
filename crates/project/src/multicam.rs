@@ -61,6 +61,67 @@ pub struct Camera {
     /// The project item the angle was made from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<ItemId>,
+    /// Where this camera's picture is framed when its clips are reframed, typically in a vertical
+    /// (9:16) sequence made from widescreen cameras. None: the clips keep their own Motion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub framing: Option<Framing>,
+}
+
+/// A camera's framing window ([`Camera::framing`]): the point of the camera's picture kept at the
+/// centre of the frame (or of its half, for a stacked clip), and how far to zoom in beyond the
+/// smallest scale that fills it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Framing {
+    /// Horizontal centre of the window, 0 (left edge of the picture) to 1 (right edge).
+    pub x: f64,
+    /// Vertical centre of the window, 0 (top) to 1 (bottom).
+    pub y: f64,
+    /// 1 = the picture just fills the window; 2 = twice as close.
+    pub zoom: f64,
+}
+
+impl Default for Framing {
+    fn default() -> Self {
+        Framing { x: 0.5, y: 0.5, zoom: 1.0 }
+    }
+}
+
+impl Framing {
+    /// Largest zoom accepted.
+    pub const MAX_ZOOM: f64 = 10.0;
+    /// The same framing with every value in range (a damaged file or a careless caller can hold
+    /// NaN or values outside 0..1).
+    pub fn sanitized(self) -> Framing {
+        let unit = |v: f64| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.5 };
+        let zoom = if self.zoom.is_finite() { self.zoom.clamp(1.0, Self::MAX_ZOOM) } else { 1.0 };
+        Framing { x: unit(self.x), y: unit(self.y), zoom }
+    }
+}
+
+/// Where a multi-camera clip's picture sits in the frame ([`MulticamSel::slot`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FrameSlot {
+    /// The whole frame.
+    #[default]
+    Full,
+    /// The top half of a stacked two-camera shot.
+    Top,
+    /// The bottom half of a stacked two-camera shot.
+    Bottom,
+}
+
+impl FrameSlot {
+    pub fn is_full(&self) -> bool {
+        *self == FrameSlot::Full
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            FrameSlot::Full => "full",
+            FrameSlot::Top => "top",
+            FrameSlot::Bottom => "bottom",
+        }
+    }
 }
 
 fn yes() -> bool {
@@ -128,6 +189,9 @@ pub struct MulticamSel {
     /// Camera index into [`MulticamSource::cameras`] (video clips: the picture; audio clips: the
     /// sound when the source switches audio).
     pub angle: u32,
+    /// Where the picture sits: the whole frame, or one half of a stacked two-camera shot.
+    #[serde(default, skip_serializing_if = "FrameSlot::is_full")]
+    pub slot: FrameSlot,
 }
 
 /// [`Sequence::merged`](crate::Sequence::merged): what makes a sequence a merged clip.
@@ -168,6 +232,7 @@ impl Sequence {
                     audio_tracks: self.audio_tracks.get(i).map(|a| vec![a.id]).unwrap_or_default(),
                     enabled: true,
                     source: None,
+                    framing: None,
                 })
                 .collect(),
             audio: MulticamAudio::AllCameras,

@@ -657,7 +657,7 @@ fn create_multicam(s: &mut Session, p: &Value) -> Result<Value> {
         for (k, c) in clips.iter().enumerate() {
             let (hv, ha) = flags[k];
             let link = (hv && ha).then(|| pr.alloc_id());
-            let mut cam = Camera { name: names[k].clone(), video_track: None, audio_tracks: Vec::new(), enabled: true, source: Some(c.item) };
+            let mut cam = Camera { name: names[k].clone(), video_track: None, audio_tracks: Vec::new(), enabled: true, source: Some(c.item), framing: None };
             if hv {
                 let mut v = placed_item(pr, c.item, TrackKind::Video, starts[k], c.range, &settings).ok_or_else(|| bad(cmd, "bad clip"))?;
                 v.link = link;
@@ -727,7 +727,7 @@ pub fn multicam_clip_at(s: &Session, t: Tick) -> Option<(TrackId, TrackItem)> {
 }
 
 /// Resolve `camera` (1-based, shown order) or `angle` (0-based) for the source of `clip`.
-fn angle_p(s: &Session, p: &Value, source: ItemId, cmd: &str) -> Result<u32> {
+pub(crate) fn angle_p(s: &Session, p: &Value, source: ItemId, cmd: &str) -> Result<u32> {
     let q = s.project.sequence(source).ok_or_else(|| bad(cmd, "not a multi-camera clip"))?;
     let cams = q.cameras();
     if let Some(a) = u64_p(p, "angle") {
@@ -780,7 +780,12 @@ fn switch_angle(s: &mut Session, p: &Value) -> Result<Value> {
             targets.extend(audio_partners(&q, v));
         }
     }
-    let n = s.edit_sequence("Switch Multi-Camera Angle", |seq, _, _| Ok(edit::multicam::set_angle(seq, &targets, angle)))?;
+    let project = s.project.clone();
+    let n = s.edit_sequence("Switch Multi-Camera Angle", |seq, _, _| {
+        let n = edit::multicam::set_angle(seq, &targets, angle);
+        crate::vertical::reframe(&project, seq, Some(&targets), false);
+        Ok(n)
+    })?;
     Ok(json!({"angle": angle, "changed": n}))
 }
 
@@ -817,7 +822,7 @@ fn enable(s: &mut Session, p: &Value) -> Result<Value> {
         for t in seq.all_tracks_mut() {
             for it in t.items.iter_mut().filter(|i| ids.contains(&i.id)) {
                 let first = project.sequence(it.item).and_then(|q| q.cameras().first_video_angle()).unwrap_or(0) as u32;
-                let sel = it.multicam.get_or_insert(MulticamSel { enabled: false, angle: first });
+                let sel = it.multicam.get_or_insert(MulticamSel { enabled: false, angle: first, slot: Default::default() });
                 if sel.enabled != on {
                     sel.enabled = on;
                     n += 1;
@@ -976,7 +981,12 @@ fn apply_pass(s: &mut Session, end: Tick) -> Result<usize> {
     let media = s.media.clone();
     s.edit_merged(RECORD_LABEL, &key, |pr, _| {
         *pr = (*base).clone();
-        seq_edit(pr, seq_id, &media, |seq, ctx| Ok(edit::multicam::record(seq, &tracks, source, &cuts, end, ctx)))
+        let snap = pr.clone();
+        seq_edit(pr, seq_id, &media, |seq, ctx| {
+            let n = edit::multicam::record(seq, &tracks, source, &cuts, end, ctx);
+            crate::vertical::reframe(&snap, seq, None, false);
+            Ok(n)
+        })
     })
 }
 
@@ -1034,12 +1044,15 @@ fn cut_to_camera(s: &mut Session, p: &Value) -> Result<Value> {
     if s.state.multicam_audio_follows_video && !bool_p(p, "videoOnly").unwrap_or(false) {
         clips.extend(audio_partners(q, &clip));
     }
+    let project = s.project.clone();
     let n = s.edit_sequence("Cut to Camera", |seq, ctx, _| {
         let new = edit::razor_items(seq, &clips, t, ctx);
         // the pieces starting at t (new right halves, or the clips themselves at an edit point)
         let right: Vec<ClipId> =
             seq.all_tracks().flat_map(|tr| tr.items.iter()).filter(|i| i.start == t && (new.contains(&i.id) || clips.contains(&i.id))).map(|i| i.id).collect();
-        Ok(edit::multicam::set_angle(seq, &right, angle))
+        let n = edit::multicam::set_angle(seq, &right, angle);
+        crate::vertical::reframe(&project, seq, Some(&right), false);
+        Ok(n)
     })?;
     Ok(json!({"angle": angle, "changed": n}))
 }
@@ -1130,10 +1143,11 @@ pub fn inspect_at(s: &Session, t: Tick) -> Value {
         "sourceName": s.project.item(clip.item).map(|i| i.name.clone()),
         "sourceTime": clip.source_time_at(t).0,
         "angle": clip.multicam.map(|m| m.angle),
+        "slot": clip.multicam.map(|m| m.slot.name()),
         "audioAngle": audio_angle,
         "audio": cams.audio.name(),
         "shown": cams.shown_angles(),
-        "cameras": cams.cameras.iter().enumerate().map(|(i, c)| json!({"angle": i, "name": c.name, "enabled": c.enabled, "video": c.video_track.is_some()})).collect::<Vec<_>>(),
+        "cameras": cams.cameras.iter().enumerate().map(|(i, c)| json!({"angle": i, "name": c.name, "enabled": c.enabled, "video": c.video_track.is_some(), "framing": c.framing.map(|f| json!({"x": f.x, "y": f.y, "zoom": f.zoom}))})).collect::<Vec<_>>(),
         "recorder": rec,
         "audioFollowsVideo": s.state.multicam_audio_follows_video,
         "view": s.state.multicam_view,

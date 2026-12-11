@@ -708,7 +708,7 @@ mod tests {
                 if item == graphic {
                     incoming.effects.push(filmcraft_project::graphic::new_shape_layer(0, Vec2::new(700.0, 500.0), Vec2::new(60.0, 40.0), vec![]));
                 } else {
-                    incoming.multicam = Some(MulticamSel { enabled: true, angle: 0 });
+                    incoming.multicam = Some(MulticamSel { enabled: true, angle: 0, slot: Default::default() });
                     let mut mask = Mask::new("Left half", MaskPath::rect(0.0, 0.0, 160.0, 180.0));
                     mask.feather.value = ParamValue::Float(0.0);
                     incoming.effect_mut("opacity").unwrap().masks.push(mask);
