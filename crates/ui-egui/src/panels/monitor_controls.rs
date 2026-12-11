@@ -181,6 +181,10 @@ fn settings(app: &mut FilmcraftApp, ui: &mut egui::Ui, which: Which) {
             });
             let item = SettingsItem { key: "multicam.editCamerasDialog", label: tl!("Edit Cameras…"), checked: false, toggle: false };
             menu_command(app, ui, which, item, "multicam.editCamerasDialog", json!({}));
+            let item = SettingsItem { key: "multicam.framingDialog", label: tl!("Camera Framing…"), checked: false, toggle: false };
+            menu_command(app, ui, which, item, "multicam.framingDialog", json!({}));
+            let item = SettingsItem { key: "multicam.stackDialog", label: tl!("Stack Two Cameras…"), checked: false, toggle: false };
+            menu_command(app, ui, which, item, "multicam.stackDialog", json!({}));
         }
     });
 }

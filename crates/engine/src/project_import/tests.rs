@@ -157,8 +157,14 @@ fn importing_a_project_remaps_the_editable_relationships_between_sequences_and_a
     });
     let submix = TrackId(source.alloc_id());
     let q = source.sequence_mut(inner).unwrap();
-    let camera =
-        Camera { name: "A".into(), video_track: Some(q.video_tracks[0].id), audio_tracks: vec![q.audio_tracks[0].id], enabled: true, source: Some(subclip) };
+    let camera = Camera {
+        name: "A".into(),
+        video_track: Some(q.video_tracks[0].id),
+        audio_tracks: vec![q.audio_tracks[0].id],
+        enabled: true,
+        source: Some(subclip),
+        framing: None,
+    };
     q.multicam = Some(MulticamSource { cameras: vec![camera], ..Default::default() });
     q.merged = Some(MergedClip { video: Some(subclip), audio: vec![media], ..Default::default() });
     q.video_tracks[0].items.push(v);
