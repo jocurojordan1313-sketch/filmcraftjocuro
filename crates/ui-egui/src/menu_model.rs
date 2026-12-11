@@ -271,6 +271,10 @@ pub(crate) fn sync(app: &mut FilmcraftApp, ctx: &egui::Context) {
     if app.native_menu.is_none() {
         app.native_menu = craft::menu::mac::install(ctx, &app.menu_bar);
     }
+    // Bin Goblin: "Gimme that!" says what it is on hover in the macOS menu bar too (twice a second at most)
+    if app.native_menu.is_some() && ctx.cumulative_frame_nr().is_multiple_of(30) {
+        crate::mac_menu_tips::apply(&[(tl!("Gimme that!"), tl!("YouTube and social media downloader"))]);
+    }
     let mut clicks = Vec::new();
     if let Some(native) = app.native_menu.as_mut() {
         native.poll(ctx);

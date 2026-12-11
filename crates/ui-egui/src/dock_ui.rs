@@ -391,6 +391,11 @@ impl FilmcraftApp {
         let FilmPanels { seq_events, .. } = panels;
         self.dock_specs = specs;
         self.dock_id = Some(output.response.id);
+        // Bin Goblin: the "Gimme that!" tab says what it is on a held hover, as its panel's name does, under the
+        // tab's own tooltip of its full name
+        if let Some(tab) = output.sources.iter().find(|s| s.kind == SourceKind::Tab(PanelKind::Yoink) && s.viewport == egui::ViewportId::ROOT) {
+            panels::yoink::hover_description(ui.ctx(), output.response.id.with("yoink.tab"), tab.rect, 30.0, panels::yoink::description());
+        }
         self.dock_windows = output.windows;
         if output.float_space.is_some() {
             self.dock_float_space = output.float_space;

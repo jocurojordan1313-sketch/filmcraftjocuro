@@ -187,7 +187,7 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
                 let heading = ui.scope(|ui| {
                     Text::new(tl!("Gimme that!")).role(TypeRole::BodyStrong).show(ui);
                 });
-                hover_description(ui, heading.response.rect, tl!("YouTube and social media downloader"));
+                hover_description(ui.ctx(), ui.scope_id(), heading.response.rect, 0.0, description());
                 if let Some(m) = &missing {
                     Notice::new(Tone::Warn, m.clone()).layout(NoticeLayout::Inline).automation_key("yoink.tools").show(ui);
                 }
@@ -331,27 +331,32 @@ pub fn description_opacity(rested: f64) -> f32 {
     }
 }
 
+/// What "Gimme that!" is, shown on a held hover wherever its name appears.
+pub fn description() -> &'static str {
+    tl!("YouTube and social media downloader")
+}
+
 /// Shows `text` under `rect` once the pointer has rested on it for a second, fading it after five.
-fn hover_description(ui: &egui::Ui, rect: egui::Rect, text: &str) {
-    let id = ui.scope_id().with("yoink.description");
-    let now = ui.input(|i| i.time);
-    if !ui.rect_contains_pointer(rect) {
-        ui.data_mut(|d| d.remove::<f64>(id));
+/// `key` keeps each place's hover timing apart; `below` is the room left under `rect` for what else shows there.
+pub fn hover_description(ctx: &egui::Context, key: egui::Id, rect: egui::Rect, below: f32, text: &str) {
+    let id = key.with("yoink.description");
+    let now = ctx.input(|i| i.time);
+    if !ctx.pointer_hover_pos().is_some_and(|p| rect.contains(p)) {
+        ctx.data_mut(|d| d.remove::<f64>(id));
         return;
     }
-    let since = ui.data_mut(|d| *d.get_temp_mut_or_insert_with(id, || now));
+    let since = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(id, || now));
     let rested = now - since;
     let alpha = description_opacity(rested);
-    let end = DESCRIPTION_DELAY + DESCRIPTION_HOLD + DESCRIPTION_FADE;
     // frame by frame until it has faded: a timed repaint alone can be held back while the window is in the background
-    if rested < end {
-        ui.ctx().request_repaint();
+    if rested < DESCRIPTION_DELAY + DESCRIPTION_HOLD + DESCRIPTION_FADE {
+        ctx.request_repaint();
     }
     if alpha <= 0.0 {
         return;
     }
-    egui::Area::new(id.with("area")).order(egui::Order::Tooltip).fixed_pos(rect.left_bottom() + egui::vec2(0.0, 4.0)).interactable(false).show(
-        ui.ctx(),
+    egui::Area::new(id.with("area")).order(egui::Order::Tooltip).fixed_pos(rect.left_bottom() + egui::vec2(0.0, 4.0 + below)).interactable(false).show(
+        ctx,
         |ui| {
             ui.multiply_opacity(alpha);
             egui::Frame::popup(ui.style()).show(ui, |ui| {

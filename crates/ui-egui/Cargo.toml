@@ -103,3 +103,10 @@ display-info = "0.5.10"
 # Agents in the open window (`automation-agents`): the agent link (control server, token, connection file), the
 # launcher's switch and the Agents page of Settings (desktop only; the web build has no control server).
 craft = { workspace = true, features = ["update", "dialogs", "automation-agents"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Bin Goblin: hover text on its own items in the macOS menu bar (`mac_menu_tips`), which the menu toolkit
+# does not set (MIT).
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSMenu", "NSMenuItem", "NSResponder"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray"] }
