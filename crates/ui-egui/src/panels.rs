@@ -77,6 +77,7 @@ pub mod trim_monitor;
 pub mod tts;
 pub mod voiceover;
 pub mod workspaces;
+pub mod yoink;
 
 use crate::FilmcraftApp;
 use crate::dock::PanelKind;
@@ -210,6 +211,7 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, p: PanelKind, rect: egui:
         PanelKind::EssentialSound => essential_sound::show(app, ui),
         PanelKind::TextToSpeech => tts::show(app, ui),
         PanelKind::ProjectNotes => notes::show(app, ui),
+        PanelKind::Yoink => yoink::show(app, ui),
         other => {
             let text = tlf!("{panel} — coming in a later milestone", panel = crate::i18n::I18N.t(crate::i18n::lang(), other.title()));
             use craft::ui::contract::Show as _;

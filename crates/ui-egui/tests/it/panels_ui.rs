@@ -79,7 +79,7 @@ fn every_panel_opens_from_the_window_menu() {
     let menu = d.ok("ui.menu.list", json!({}));
     let window: Vec<String> =
         menu.as_array().unwrap().iter().filter(|m| m["path"] == json!(["Window"])).filter_map(|m| m["label"].as_str().map(str::to_string)).collect();
-    for p in ["Events", "Video Scopes", "Metadata", "Progress", "Project Notes", "Reference Monitor", "Timecode"] {
+    for p in ["Events", "Video Scopes", "Metadata", "Progress", "Project Notes", "Reference Monitor", "Timecode", "Yoink"] {
         assert!(window.iter().any(|w| w == p), "{p} not in Window: {window:?}");
     }
     for (panel, key) in [
@@ -90,6 +90,7 @@ fn every_panel_opens_from_the_window_menu() {
         ("Progress", "progress.showFinished"),
         ("ReferenceMonitor", "reference.gang"),
         ("ProjectNotes", "notes.text"),
+        ("Yoink", "yoink.links"),
     ] {
         d.ok("ui.menu.invoke", json!({"id": format!("window.panel.{panel}")}));
         d.frames(3);
@@ -1168,4 +1169,25 @@ fn restore_program_monitor_rebuilds_each_workspace_startup_slot() {
         let focused = d.app().ui.focused;
         assert!(filmcraft_ui_egui::dock::LayoutExt::visible_panels(&d.app().ui.dock).contains(&focused), "{name}: the focused {focused:?} is on show");
     }
+}
+
+/// Bin Goblin: the Yoink panel opens from the Window menu, takes pasted links, and asks
+/// `yoink.download` for only the web links it was given.
+#[test]
+fn yoink_panel_takes_pasted_links() {
+    let mut d = Driver::demo();
+    d.ok("ui.menu.invoke", json!({"id": "window.panel.Yoink"}));
+    d.frames(3);
+    for key in ["yoink.links", "yoink.mode", "yoink.quality", "yoink.more", "yoink.download"] {
+        assert!(!d.ids(key).is_empty(), "no {key} widget");
+    }
+    d.click("yoink.links");
+    d.ok("ui.type", json!({"text": "https://example.com/a"}));
+    d.ok("ui.key", json!({"key": "Enter"}));
+    d.ok("ui.type", json!({"text": "not a link"}));
+    d.frames(3);
+    let p = d.app().ui.yoink.params();
+    assert_eq!(p["urls"], json!(["https://example.com/a"]));
+    assert_eq!(p["bin"], json!("Yoink Downloads"));
+    assert_eq!(p["mode"], json!("video"));
 }
