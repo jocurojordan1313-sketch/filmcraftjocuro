@@ -50,7 +50,7 @@ pub struct YoinkDraft {
     pub playlist: bool,
     /// The bin downloads go into.
     pub bin: String,
-    /// The folder downloads are saved in; empty: `~/Movies/Yoink Downloads`.
+    /// The folder downloads are saved in; empty: `~/Movies/Gimme That Downloads`.
     pub folder: String,
     pub more_open: bool,
     /// The job the panel last started (the panel shows the latest Yoink job, whoever started it).

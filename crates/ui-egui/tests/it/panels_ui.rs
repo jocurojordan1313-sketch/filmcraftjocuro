@@ -1188,6 +1188,6 @@ fn yoink_panel_takes_pasted_links() {
     d.frames(3);
     let p = d.app().ui.yoink.params();
     assert_eq!(p["urls"], json!(["https://example.com/a"]));
-    assert_eq!(p["bin"], json!("Yoink Downloads"));
+    assert_eq!(p["bin"], json!("Gimme That Downloads"));
     assert_eq!(p["mode"], json!("video"));
 }

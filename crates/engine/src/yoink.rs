@@ -4,7 +4,7 @@
 //! `yoink.download {urls:[str], mode, quality, audioFormat, trimStart?, trimEnd?, cookies?,
 //! playlist?, folder?, bin?, wait?}` starts a background job (`jobs.list` shows its progress,
 //! `jobs.cancel` stops it). Each link is fetched in turn; each file that arrives is imported into
-//! the bin `bin` ("Yoink Downloads" unless given; "" for the project's top level), made when it is
+//! the bin `bin` ("Gimme That Downloads" unless given; "" for the project's top level), made when it is
 //! missing. `yoink.status` says which helper programs were found, and how each link of the
 //! running and recent jobs went.
 //!
@@ -27,7 +27,7 @@ use crate::{EngineError, Result, Session};
 
 const CMD: &str = "yoink.download";
 /// The bin downloads land in unless the command names another.
-pub const DEFAULT_BIN: &str = "Yoink Downloads";
+pub const DEFAULT_BIN: &str = "Gimme That Downloads";
 /// Links one job takes at most.
 const MAX_LINKS: usize = 100;
 /// The longest link accepted.
@@ -44,7 +44,7 @@ pub(crate) fn commands() -> Vec<CommandSpec> {
             label: "Gimme that! Download…",
             menu: &[],
             shortcut: None,
-            params: r#"{"urls":[str],"mode":"video|audio|both"="video","quality":"720|1080|1440|2160|best"="1080","audioFormat":"m4a|mp3|wav"="m4a","trimStart":str?,"trimEnd":str?,"cookies":"none|chrome|safari|firefox|edge|brave"="none","playlist":bool=false,"folder":str?,"bin":str="Yoink Downloads","wait":bool=false}"#,
+            params: r#"{"urls":[str],"mode":"video|audio|both"="video","quality":"720|1080|1440|2160|best"="1080","audioFormat":"m4a|mp3|wav"="m4a","trimStart":str?,"trimEnd":str?,"cookies":"none|chrome|safari|firefox|edge|brave"="none","playlist":bool=false,"folder":str?,"bin":str="Gimme That Downloads","wait":bool=false}"#,
             enabled: always,
             run: download,
             journal: true,
@@ -221,10 +221,10 @@ impl Tools {
     }
 }
 
-/// `~/Movies/Yoink Downloads` (`~/Videos` elsewhere).
+/// `~/Movies/Gimme That Downloads` (`~/Videos` elsewhere).
 pub fn default_folder() -> Option<PathBuf> {
     let home = PathBuf::from(std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?);
-    Some(home.join(if cfg!(target_os = "macos") { "Movies" } else { "Videos" }).join("Yoink Downloads"))
+    Some(home.join(if cfg!(target_os = "macos") { "Movies" } else { "Videos" }).join("Gimme That Downloads"))
 }
 
 // ---------------------------------------------------------------- yt-dlp
