@@ -343,9 +343,8 @@ fn hover_description(ui: &egui::Ui, rect: egui::Rect, text: &str) {
     let rested = now - since;
     let alpha = description_opacity(rested);
     let end = DESCRIPTION_DELAY + DESCRIPTION_HOLD + DESCRIPTION_FADE;
-    if rested < DESCRIPTION_DELAY {
-        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(DESCRIPTION_DELAY - rested));
-    } else if rested < end {
+    // frame by frame until it has faded: a timed repaint alone can be held back while the window is in the background
+    if rested < end {
         ui.ctx().request_repaint();
     }
     if alpha <= 0.0 {
