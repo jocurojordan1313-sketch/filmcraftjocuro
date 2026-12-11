@@ -1,0 +1,8 @@
+asset:        bin-goblin-macos-512.png
+title:        Bin Goblin app icon, macOS runtime Dock icon
+author:       jocurojordan1313-sketch (Bin Goblin owner)
+source:       original work
+license:      MIT OR Apache-2.0
+license-file: assets/app-icon/LICENSE.txt
+added:        2026-12-11 by Claude (agent) for jocurojordan1313-sketch
+notes:        512 px render of bin-goblin.svg; embedded by apps/filmcraft/src/main.rs.

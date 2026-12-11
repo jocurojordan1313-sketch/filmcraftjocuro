@@ -294,7 +294,7 @@ fn main() -> eframe::Result {
         log::error!("{msg}");
         craft::platform::logs::crash::record(&msg);
         graphics.abandon();
-        let _ = rfd::MessageDialog::new().set_title("FilmCraft").set_description(&msg).set_level(rfd::MessageLevel::Error).show();
+        let _ = rfd::MessageDialog::new().set_title(filmcraft_ui_egui::os_window::name()).set_description(&msg).set_level(rfd::MessageLevel::Error).show();
         std::process::exit(1);
     }
     // The GPU export renderer creates its own wgpu instance with every backend; after a start
@@ -409,7 +409,7 @@ fn main() -> eframe::Result {
         }
         log::error!("{msg}");
         craft::platform::logs::crash::record(&msg);
-        let _ = rfd::MessageDialog::new().set_title("FilmCraft").set_description(&msg).set_level(rfd::MessageLevel::Error).show();
+        let _ = rfd::MessageDialog::new().set_title(filmcraft_ui_egui::os_window::name()).set_description(&msg).set_level(rfd::MessageLevel::Error).show();
     }
     started
 }
@@ -436,7 +436,7 @@ fn apply_graphics(setup: &mut eframe::egui_wgpu::WgpuSetupCreateNew, mode: Mode)
 fn native_options(agent: bool) -> eframe::NativeOptions {
     #[cfg(target_os = "macos")]
     let (stable, nightly): (&[u8], &[u8]) =
-        (include_bytes!("../../../assets/app-icon/filmcraft-macos-512.png"), include_bytes!("../../../assets/app-icon/filmcraft-nightly-macos-512.png"));
+        (include_bytes!("../../../assets/app-icon/bin-goblin-macos-512.png"), include_bytes!("../../../assets/app-icon/filmcraft-nightly-macos-512.png"));
     #[cfg(not(target_os = "macos"))]
     let (stable, nightly): (&[u8], &[u8]) = (
         include_bytes!("../../../assets/app-icon/hicolor/256x256/apps/ai.storyteller.filmcraft.png"),
@@ -634,7 +634,8 @@ fn app_creator(
             // A project opened at launch shows in the editor, whatever page the last session left.
             app.ui.mode = filmcraft_ui_egui::state::Mode::Edit;
         }
-        app.set_startup_update_check(session_notice.is_none());
+        // Bin Goblin is a fork: the stable updater would replace it with the official FilmCraft.
+        app.disable_updates();
         if let Some(health) = session_notice {
             // Updated by ArtCraft Launcher, never by the stable updater.
             app.disable_updates();

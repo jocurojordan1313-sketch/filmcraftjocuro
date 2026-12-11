@@ -276,7 +276,7 @@ pub(crate) fn sync(app: &mut FilmcraftApp, ctx: &egui::Context) {
         let bar = &app.menu_bar;
         let clashes = native.sync_with(&(revision.source, revision.count, generation), || {
             let label = |english: &'static str| translate(english);
-            mac_layout(&native_quit(bar), &LayoutOptions::new("FilmCraft").label(&label))
+            mac_layout(&native_quit(bar), &LayoutOptions::new(crate::os_window::name()).label(&label))
         });
         for clash in clashes {
             log::warn!("the {} shortcut clashes with {}: {}", clash.shortcut.portable(), clash.system, clash.resolution);

@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Bin Goblin</title>
+  <!-- Three colours: green #7CC35A, cream #FFF4D6, ink #22332B. The tile follows Apple's icon grid. -->
+  <clipPath id="tile"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#FFF4D6"/>
+  <g clip-path="url(#tile)" stroke="#22332B" stroke-width="22" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <!-- neck -->
+    <path d="M428 770 C430 850 412 900 380 960 L644 960 C612 900 594 850 596 770 Z" fill="#7CC35A"/>
+    <!-- ears -->
+    <path d="M300 640 C222 640 156 560 134 416 C214 416 290 446 340 500 Z" fill="#7CC35A"/>
+    <path d="M724 640 C802 640 868 560 890 416 C810 416 734 446 684 500 Z" fill="#7CC35A"/>
+    <path d="M190 476 C212 524 238 552 268 566"/>
+    <path d="M834 476 C812 524 786 552 756 566"/>
+    <!-- head -->
+    <path d="M512 300 C674 300 774 406 774 548 C774 700 660 806 512 806 C364 806 250 700 250 548 C250 406 350 300 512 300 Z" fill="#7CC35A"/>
+    <!-- peach fuzz -->
+    <g stroke-width="13">
+      <path d="M512 292 C510 268 514 252 523 238"/>
+      <path d="M472 294 C465 274 465 260 469 248"/>
+      <path d="M552 294 C556 276 565 265 576 257"/>
+      <path d="M434 303 C425 288 423 277 424 267"/>
+      <path d="M590 303 C597 290 606 282 617 278"/>
+    </g>
+    <!-- glasses -->
+    <path d="M286 530 L256 520 M738 530 L768 520" stroke-width="26"/>
+    <circle cx="395" cy="542" r="104" fill="#FFF4D6" stroke-width="26"/>
+    <circle cx="629" cy="542" r="104" fill="#FFF4D6" stroke-width="26"/>
+    <path d="M497 524 C505 514 519 514 527 524" stroke-width="26"/>
+    <!-- smile, with one little tooth -->
+    <path d="M528 742 L551 690 L580 728 Z" fill="#FFF4D6" stroke="#FFF4D6" stroke-width="6"/>
+    <path d="M418 698 C464 752 560 752 606 698" stroke-width="20"/>
+  </g>
+  <!-- wide eyes and a button nose -->
+  <g fill="#22332B"><circle cx="407" cy="546" r="56"/><circle cx="617" cy="546" r="56"/><ellipse cx="512" cy="640" rx="27" ry="18"/></g>
+  <g fill="#FFF4D6"><circle cx="428" cy="523" r="19"/><circle cx="638" cy="523" r="19"/></g>
+</svg>

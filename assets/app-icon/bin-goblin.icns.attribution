@@ -1,0 +1,8 @@
+asset:        bin-goblin.icns
+title:        Bin Goblin app icon, macOS .icns
+author:       jocurojordan1313-sketch (Bin Goblin owner)
+source:       original work
+license:      MIT OR Apache-2.0
+license-file: assets/app-icon/LICENSE.txt
+added:        2026-12-11 by Claude (agent) for jocurojordan1313-sketch
+notes:        Built from a 1024 px render of bin-goblin.svg with sips and iconutil.

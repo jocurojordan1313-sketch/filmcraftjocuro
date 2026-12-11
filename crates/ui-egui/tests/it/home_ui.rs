@@ -102,7 +102,7 @@ impl Driver {
     fn assert_no_project(&mut self) {
         assert!(!self.app().project_open(), "no project open");
         assert_eq!(self.app().ui.mode, Mode::Home);
-        assert_eq!(self.app().document_title(), "FilmCraft");
+        assert_eq!(self.app().document_title(), filmcraft_ui_egui::os_window::name());
         assert!(self.header_disabled().contains(&"header.mode.edit"), "the tabs wait for a project");
         assert_eq!(self.menu_enabled("file.save"), Some(false), "the project's commands wait for one");
     }
@@ -279,7 +279,7 @@ fn with_no_project_open_home_has_the_app_s_header_and_project_commands_wait_for_
     assert_eq!(d.app().ui.mode, Mode::Home, "a disabled tab keeps Home");
     d.click("header.search");
     assert_eq!(d.app().ui.mode, Mode::Home, "Search waits for a project");
-    assert_eq!(d.app().document_title(), "FilmCraft", "the window names the app, not the empty project");
+    assert_eq!(d.app().document_title(), filmcraft_ui_egui::os_window::name(), "the window names the app, not the empty project");
     let status = d.find_element("status.text").and_then(|e| e["label"].as_str().map(str::to_owned)).unwrap_or_default();
     assert!(!status.contains("marquee"), "no timeline hint: {status}");
     // The menus' project commands are off; starting or opening one, and the app's settings, are on.
@@ -307,7 +307,7 @@ fn with_no_project_open_home_has_the_app_s_header_and_project_commands_wait_for_
     for id in ["header.mode.import", "header.mode.edit", "header.discord", "header.workspaceName", "header.quickExport", "header.search"] {
         assert!(header.contains(&id), "{id} is back: {header:?}");
     }
-    assert_ne!(d.app().document_title(), "FilmCraft");
+    assert_ne!(d.app().document_title(), filmcraft_ui_egui::os_window::name());
 }
 
 #[test]

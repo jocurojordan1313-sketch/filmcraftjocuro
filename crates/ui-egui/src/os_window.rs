@@ -53,7 +53,7 @@ pub fn app_id() -> &'static str {
 
 pub const fn name_for(identity: LaunchIdentity) -> &'static str {
     match identity {
-        LaunchIdentity::Stable => "FilmCraft",
+        LaunchIdentity::Stable => "Bin Goblin",
         LaunchIdentity::NightlyV1 => "FilmCraft Nightly",
     }
 }
