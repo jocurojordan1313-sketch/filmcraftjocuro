@@ -76,6 +76,7 @@ pub mod transcript_cache;
 pub mod transcript_long;
 pub mod transcript_search;
 pub mod trim;
+pub mod vertical;
 pub mod voiceover;
 
 use std::sync::Arc;
@@ -1825,6 +1826,8 @@ mod transcript_cache_tests;
 mod transcript_tests;
 #[cfg(test)]
 mod trim_tests;
+#[cfg(test)]
+mod vertical_tests;
 #[cfg(test)]
 mod vfx_tests;
 #[cfg(test)]
