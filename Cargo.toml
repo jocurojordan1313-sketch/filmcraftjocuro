@@ -2,6 +2,8 @@
 resolver = "3"
 members = ["crates/*", "apps/*", "xtask"]
 default-members = ["crates/*", "apps/*", "xtask"]
+# Patched copies of craft-libs crates (see vendor/craft-libs/README.md); built through the patch below, not as members.
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.21.1"
@@ -212,3 +214,10 @@ set_env = { RUST_MIN_STACK = "8388608" }
 
 # BEGIN port-kit framework patch
 # END port-kit framework patch
+
+# Bin Goblin: floating windows that join side by side (vendor/craft-libs/README.md). These replace the same crates of
+# the craft-libs rev above everywhere in the build.
+[patch."https://github.com/storytold/craft-libs"]
+craft-behavior = { path = "vendor/craft-libs/behavior" }
+craft-ui-panels = { path = "vendor/craft-libs/ui-panels" }
+craft-ui-patterns = { path = "vendor/craft-libs/ui-patterns" }

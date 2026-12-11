@@ -1530,7 +1530,6 @@ dependencies = [
 [[package]]
 name = "craft-behavior"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=f9bc79a98c309c908380f4b75015384ba6ccc324#f9bc79a98c309c908380f4b75015384ba6ccc324"
 dependencies = [
  "accesskit",
  "bitflags 2.13.2",
@@ -2518,7 +2517,6 @@ dependencies = [
 [[package]]
 name = "craft-ui-panels"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=f9bc79a98c309c908380f4b75015384ba6ccc324#f9bc79a98c309c908380f4b75015384ba6ccc324"
 dependencies = [
  "craft-behavior",
  "craft-host",
@@ -2536,7 +2534,6 @@ dependencies = [
 [[package]]
 name = "craft-ui-patterns"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=f9bc79a98c309c908380f4b75015384ba6ccc324#f9bc79a98c309c908380f4b75015384ba6ccc324"
 dependencies = [
  "craft-behavior",
  "craft-host",

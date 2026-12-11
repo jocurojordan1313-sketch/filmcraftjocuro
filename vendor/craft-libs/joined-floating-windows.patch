@@ -1,0 +1,1013 @@
+diff --git a/crates/behavior/src/dock/action.rs b/crates/behavior/src/dock/action.rs
+index 5d061c604..5a71c6b3e 100644
+--- a/crates/behavior/src/dock/action.rs
++++ b/crates/behavior/src/dock/action.rs
+@@ -52,12 +52,20 @@ pub enum DockPlacement<P> {
+         height: Option<f32>,
+     },
+     /// A new column before (towards the window edge) or after the anchor's column in a dock. A floating window is
+-    /// one column, so an anchor there refuses it.
++    /// one column, so an anchor there refuses it; [`DockPlacement::Join`] puts a column beside it.
+     #[non_exhaustive]
+     Column {
+         /// Places the new column after the anchor's column; false places it before.
+         after: bool,
+     },
++    /// A new floating window joined into the frame of the anchor's floating window, beside the anchor's column:
++    /// after it in reading order, or before it ([`Floating::joined`](super::Floating::joined)). The frame widens by
++    /// the new column. An anchor outside a floating window refuses it.
++    #[non_exhaustive]
++    Join {
++        /// Places the new column after the anchor's column; false places it before.
++        after: bool,
++    },
+     /// A new frame along one edge of the docked layout, a quarter of its width or height: the
+     /// root is split, or in a layout with docks, the part between them. The anchor names any
+     /// docked panel. A protected anchor ([`Permissions::is_protected`], applied through
+@@ -549,6 +557,11 @@ impl<P> DockPlacement<P> {
+     pub fn column(after: bool) -> Self {
+         Self::Column { after }
+     }
++
++    /// Builds [`DockPlacement::Join`].
++    pub fn join(after: bool) -> Self {
++        Self::Join { after }
++    }
+ }
+ 
+ impl<P> DockPlacement<P> {
+@@ -560,7 +573,7 @@ impl<P> DockPlacement<P> {
+             Self::Tab { .. } | Self::Split(DockSide::Center) => anchor.accepts_tabs && anchor.shares_column,
+             Self::Group { .. } => anchor.shares_column,
+             Self::Split(_) | Self::SplitSized { .. } => anchor.accepts_splits,
+-            Self::Column { .. } | Self::Edge(_) => true,
++            Self::Column { .. } | Self::Join { .. } | Self::Edge(_) => true,
+         }
+     }
+ }
+diff --git a/crates/behavior/src/dock/apply.rs b/crates/behavior/src/dock/apply.rs
+index de4ccfc98..986dec18d 100644
+--- a/crates/behavior/src/dock/apply.rs
++++ b/crates/behavior/src/dock/apply.rs
+@@ -122,6 +122,7 @@ impl<P: Clone + Eq + Hash> Layout<P> {
+         let closed = self.closed_by(&action)?;
+         let mut proposed = self.clone();
+         proposed.apply_inner(action, &|p| permissions(p).is_protected())?;
++        proposed.repair_joins();
+         proposed.validate()?;
+         if !proposed.breaks_columns_beyond(self, &permissions) {
+             *self = proposed;
+diff --git a/crates/behavior/src/dock/edit.rs b/crates/behavior/src/dock/edit.rs
+index b06c624d0..7d003407b 100644
+--- a/crates/behavior/src/dock/edit.rs
++++ b/crates/behavior/src/dock/edit.rs
+@@ -367,9 +367,9 @@ impl<P: Clone + Eq + Hash> Layout<P> {
+     pub(super) fn source_column(&self, place: &PanelPlace) -> Column<P> {
+         let mut state = self.column(place).map_or_else(|| Column::new(Vec::new()), Column::emptied);
+         if let PanelPlace::Floating { window, .. } = place
+-            && let Some(window) = self.floating.get(*window)
++            && let Some(width) = self.window_column_width(*window)
+         {
+-            state.width = Some(window.rect.width());
++            state.width = Some(width);
+         }
+         state
+     }
+@@ -389,7 +389,7 @@ impl<P: Clone + Eq + Hash> Layout<P> {
+                 }
+                 None
+             }
+-            PanelPlace::Floating { window, .. } => Some(self.floating.remove(*window).id),
++            PanelPlace::Floating { window, .. } => self.remove_window(*window).map(|window| window.id),
+             PanelPlace::Node(_) => None,
+         }
+     }
+@@ -489,8 +489,9 @@ impl<P: Clone + Eq + Hash> Layout<P> {
+                 if window >= self.floating.len() {
+                     return Err(DockError::MissingPanel);
+                 }
+-                let taken = self.floating.remove(window);
+-                Ok(Moving { column: Column { width: Some(taken.rect.width()), ..taken.column }, id: Some(taken.id), part: false })
++                let width = self.window_column_width(window);
++                let taken = self.remove_window(window).ok_or(DockError::MissingPanel)?;
++                Ok(Moving { column: Column { width, ..taken.column }, id: Some(taken.id), part: false })
+             }
+             Some(PanelPlace::Node(_)) | None => Err(DockError::InvalidPlacement),
+         }
+@@ -617,6 +618,14 @@ impl<P: Clone + Eq + Hash> Layout<P> {
+                         *node = Node::Split { axis, size: SplitSize::Ratio(size), first: Box::new(first), second: Box::new(second) };
+                         Ok(())
+                     }
++                    DockPlacement::Join { after } => {
++                        let PanelPlace::Floating { window, .. } = place else { return Err(DockError::InvalidPlacement) };
++                        let id = match moving.id {
++                            Some(id) => id,
++                            None => self.fresh_window_id(),
++                        };
++                        self.join_window(window, moving, after, id)
++                    }
+                     DockPlacement::Column { after } => {
+                         let PanelPlace::Dock { path, column, .. } = &place else { return Err(DockError::InvalidPlacement) };
+                         let columns = self.columns_mut(path).ok_or(DockError::MissingTarget)?;
+diff --git a/crates/behavior/src/dock/groups.rs b/crates/behavior/src/dock/groups.rs
+index c99decec1..04ba695f0 100644
+--- a/crates/behavior/src/dock/groups.rs
++++ b/crates/behavior/src/dock/groups.rs
+@@ -211,16 +211,24 @@ impl<P: Clone + Eq + Hash> DockPlacement<P> {
+     /// | a dock column | `Split(Center)` (join as tabs) | [`DockPlacement::Group`] above or below | [`DockPlacement::Column`] on that side |
+     /// | a floating window | `Split(Center)` (join as tabs) | `Group` above or below | refused ([`DockError::InvalidPlacement`]) |
+     ///
+-    /// A floating window is one column, so nothing goes beside it. A dock's `Column { after }` counts from its
+-    /// window edge, which is the dock's [`DockEdge`] in reading order; this picks `after` so the new column lands on
+-    /// the side of the anchor's column.
++    /// A floating window is one column, so nothing goes beside it here; [`Self::for_zone_joining`] joins a window
++    /// beside it instead. A dock's `Column { after }` counts from its window edge, which is the dock's [`DockEdge`] in
++    /// reading order; this picks `after` so the new column lands on the side of the anchor's column.
+     pub fn for_zone(layout: &Layout<P>, anchor: &P, side: DockSide) -> Result<Self, DockError> {
++        Self::for_zone_joining(layout, anchor, side, false)
++    }
++
++    /// [`Self::for_zone`], where with `join` a drop on the start or end side of a floating window's group is
++    /// [`DockPlacement::Join`] on that side: a new window joined into the anchor's frame beside the anchor's column
++    /// ([`Floating::joined`](super::Floating::joined)), `after` it for `End`.
++    pub fn for_zone_joining(layout: &Layout<P>, anchor: &P, side: DockSide, join: bool) -> Result<Self, DockError> {
+         let place = layout.place(anchor).ok_or(DockError::MissingTarget)?;
+         Ok(match (place, side) {
+             (PanelPlace::Node(_), side) | (_, side @ DockSide::Center) => DockPlacement::Split(side),
+             (PanelPlace::Dock { .. } | PanelPlace::Floating { .. }, DockSide::Top | DockSide::Bottom) => {
+                 DockPlacement::Group { below: side == DockSide::Bottom, height: None }
+             }
++            (PanelPlace::Floating { .. }, DockSide::Start | DockSide::End) if join => DockPlacement::Join { after: side == DockSide::End },
+             (PanelPlace::Floating { .. }, _) => return Err(DockError::InvalidPlacement),
+             (PanelPlace::Dock { path, .. }, _) => {
+                 let edge = match layout.root.as_ref().and_then(|root| node_at(root, &path)) {
+diff --git a/crates/behavior/src/dock/inner.rs b/crates/behavior/src/dock/inner.rs
+index cd6428633..524872f64 100644
+--- a/crates/behavior/src/dock/inner.rs
++++ b/crates/behavior/src/dock/inner.rs
+@@ -238,9 +238,11 @@ impl<P: Clone + Eq + Hash> Layout<P> {
+                     return Err(DockError::InvalidPlacement);
+                 }
+                 if let PanelPlace::Floating { window, .. } = place {
+-                    // A floating column is as wide as its window.
++                    // A floating column is as wide as its window; the first column of a frame of joined windows
++                    // takes what the joined columns leave of the frame, so the frame widens by the change.
++                    let joined: f32 = self.joined_row(window).into_iter().skip(1).map(|at| self.floating[at].rect.width()).sum();
+                     let window = self.floating.get_mut(window).ok_or(DockError::MissingPanel)?;
+-                    window.rect = Rect::from_min_size(window.rect.min, vec2(width, window.rect.height()));
++                    window.rect = Rect::from_min_size(window.rect.min, vec2(width + joined, window.rect.height()));
+                 } else {
+                     self.column_of(&panel)?.width = Some(width);
+                 }
+@@ -306,7 +308,7 @@ impl<P: Clone + Eq + Hash> Layout<P> {
+         let window = self.floating.get_mut(index)?;
+         let removed = remove_from_column(&mut window.column, panel);
+         if window.column.groups.is_empty() {
+-            self.floating.remove(index);
++            self.remove_window(index);
+         }
+         removed
+     }
+@@ -360,7 +362,9 @@ impl<P: Clone + Eq + Hash> Layout<P> {
+         let place = self.place(anchor).ok_or(DockError::MissingTarget)?;
+         let Some(path) = place
+             .tree_path()
+-            .filter(|_| !matches!(placement, DockPlacement::Group { .. } | DockPlacement::Column { .. } | DockPlacement::Edge(_)))
++            .filter(|_| {
++                !matches!(placement, DockPlacement::Group { .. } | DockPlacement::Column { .. } | DockPlacement::Join { .. } | DockPlacement::Edge(_))
++            })
+             .map(<[bool]>::to_vec)
+         else {
+             return self.insert_moving(Moving::panel(entry.panel, source), Target::At { anchor: anchor.clone(), placement }, canvas);
+diff --git a/crates/behavior/src/dock/joins.rs b/crates/behavior/src/dock/joins.rs
+new file mode 100644
+index 000000000..155721ab3
+--- /dev/null
++++ b/crates/behavior/src/dock/joins.rs
+@@ -0,0 +1,231 @@
++//! Floating windows joined side by side into one frame ([`Floating::joined`]).
++//!
++//! A window with no link has a frame of its own. Windows can join it, each after the one it names, so a frame shows
++//! a row of columns in reading order: the first window's column, then each joined window's. The first window's
++//! `rect` is the whole frame; a joined window's `rect` is the cell its column takes in it, and its width is the
++//! column's. The first column takes what the joined ones leave of the frame.
++//!
++//! Every other rule of a floating window still holds for each window of a row: a group, a column and a window are
++//! named by a panel as before. Taking the last group out of a window of a row closes the gap: the frame narrows by
++//! that column, and when the first window goes, the next one takes over the frame.
++
++use std::collections::{HashMap, HashSet};
++
++use emath::{Rect, pos2};
++
++use super::{groups::Moving, layout::Layout, node::Floating, policy::DockError};
++
++/// The narrowest share of a frame the first column keeps before every column of the row shares the frame evenly.
++const LEAST_FIRST_SHARE: f32 = 0.1;
++
++impl<P> Layout<P> {
++    /// The windows that show in the frame of the window at `first`, by index in reading order: `first` itself, then
++    /// each window joined after it. Empty when `first` is no index or a joined window, which has no frame of its own.
++    pub fn joined_row(&self, first: usize) -> Vec<usize> {
++        let Some(window) = self.floating.get(first) else { return Vec::new() };
++        if window.joined.is_some() {
++            return Vec::new();
++        }
++        let mut row = vec![first];
++        let mut last = window.id;
++        while row.len() <= self.floating.len() {
++            match self.floating.iter().position(|window| window.joined == Some(last)) {
++                Some(next) if !row.contains(&next) => {
++                    row.push(next);
++                    last = self.floating[next].id;
++                }
++                _ => break,
++            }
++        }
++        row
++    }
++
++    /// The index of the window whose frame shows the window at `index`: the first window of its row.
++    pub fn frame_of(&self, index: usize) -> Option<usize> {
++        let ids: HashMap<u64, usize> = self.floating.iter().enumerate().map(|(at, window)| (window.id, at)).collect();
++        let mut at = index;
++        for _ in 0..=self.floating.len() {
++            match self.floating.get(at)?.joined {
++                None => return Some(at),
++                Some(id) => at = *ids.get(&id)?,
++            }
++        }
++        None
++    }
++
++    /// The width in points of each column of the frame of `first` ([`Self::joined_row`]), in reading order, when the
++    /// frame is `width` points wide: each joined column at its share of the frame by its `rect`, the first column
++    /// the rest. When the first column would keep less than a tenth of the frame, every column takes an even share.
++    pub fn row_widths(&self, first: usize, width: f32) -> Vec<f32> {
++        let row = self.joined_row(first);
++        let Some(frame) = self.floating.get(first).map(|window| window.rect.width()) else { return Vec::new() };
++        if row.len() < 2 || !(frame.is_finite() && frame > 0.0 && width.is_finite() && width > 0.0) {
++            return vec![width.max(0.0); row.len()];
++        }
++        let joined: Vec<f32> = row[1..].iter().map(|at| self.floating[*at].rect.width()).collect();
++        let sum: f32 = joined.iter().sum();
++        let even = || vec![width / row.len() as f32; row.len()];
++        if !sum.is_finite() || joined.iter().any(|w| !w.is_finite() || *w <= 0.0) || frame - sum < frame * LEAST_FIRST_SHARE {
++            return even();
++        }
++        let scale = width / frame;
++        std::iter::once((frame - sum) * scale).chain(joined.iter().map(|w| w * scale)).collect()
++    }
++
++    /// The cell of each column of the frame of `first` in `room`, the part of the frame its columns share, by index
++    /// in reading order, mirrored when `rtl`.
++    pub fn row_cells(&self, first: usize, room: Rect, rtl: bool) -> Vec<(usize, Rect)> {
++        let row = self.joined_row(first);
++        let widths = self.row_widths(first, room.width());
++        let mut x = 0.0;
++        row.into_iter()
++            .zip(widths)
++            .map(|(at, width)| {
++                let (from, to) = if rtl { (room.right() - x - width, room.right() - x) } else { (room.left() + x, room.left() + x + width) };
++                x += width;
++                (at, Rect::from_min_max(pos2(from, room.top()), pos2(to, room.bottom())))
++            })
++            .collect()
++    }
++
++    /// The width of the column of the window at `index`: a joined window's cell, or the first column's share of its
++    /// frame.
++    pub(super) fn window_column_width(&self, index: usize) -> Option<f32> {
++        let window = self.floating.get(index)?;
++        if window.joined.is_some() {
++            return Some(window.rect.width());
++        }
++        self.row_widths(index, window.rect.width()).first().copied()
++    }
++
++    /// Drops every link that names no other window, a second link to one window, and each loop, so every window is
++    /// the first of a row or joined into exactly one; then puts each joined window's `rect` at its cell.
++    pub(super) fn repair_joins(&mut self) {
++        let ids: HashMap<u64, usize> = self.floating.iter().enumerate().map(|(at, window)| (window.id, at)).collect();
++        let mut named = HashSet::new();
++        for window in &mut self.floating {
++            if let Some(id) = window.joined
++                && (id == window.id || !ids.contains_key(&id) || !named.insert(id))
++            {
++                window.joined = None;
++            }
++        }
++        for start in 0..self.floating.len() {
++            let mut at = start;
++            let mut steps = 0usize;
++            while let Some(id) = self.floating[at].joined {
++                steps += 1;
++                match ids.get(&id) {
++                    Some(next) if steps <= self.floating.len() => at = *next,
++                    _ => {
++                        self.floating[start].joined = None;
++                        break;
++                    }
++                }
++            }
++        }
++        self.sync_joins();
++    }
++
++    /// Puts each joined window's `rect` at its cell of its frame, in reading order, so it keeps its place should it
++    /// take over the frame.
++    pub(super) fn sync_joins(&mut self) {
++        for first in 0..self.floating.len() {
++            let frame = self.floating[first].rect;
++            for (at, cell) in self.row_cells(first, frame, false).into_iter().skip(1) {
++                if cell.width() > 0.0 {
++                    self.floating[at].rect = cell;
++                }
++            }
++        }
++    }
++
++    /// Removes the window at `index` and closes its gap: the frame of its row narrows by its column, and when it is
++    /// the first window, the next one takes over the frame, its OS window record and its edge.
++    pub(super) fn remove_window(&mut self, index: usize) -> Option<Floating<P>> {
++        if index >= self.floating.len() {
++            return None;
++        }
++        let first = self.frame_of(index);
++        let width = self.window_column_width(index);
++        let removed = self.floating.remove(index);
++        let next = self.floating.iter().position(|window| window.joined == Some(removed.id));
++        match (removed.joined, next) {
++            // The first window of a row: the next one takes over its frame, without the removed column.
++            (None, Some(next)) => {
++                let cut = width.unwrap_or(0.0).clamp(0.0, removed.rect.width());
++                let rect = Rect::from_min_max(pos2(removed.rect.min.x + cut, removed.rect.min.y), removed.rect.max);
++                let taker = &mut self.floating[next];
++                taker.joined = None;
++                taker.edge = removed.edge;
++                if rect.width() > 0.0 {
++                    taker.rect = rect;
++                }
++                taker.native = removed.native.clone().map(|mut native| {
++                    native.normal.pos[0] += cut;
++                    native.normal.size[0] = (native.normal.size[0] - cut).max(1.0);
++                    if let Some(position) = native.position_px.as_mut() {
++                        position[0] = position[0].saturating_add((cut * native.scale).round() as i32);
++                    }
++                    native
++                });
++            }
++            (Some(before), next) => {
++                if let Some(next) = next {
++                    self.floating[next].joined = Some(before);
++                }
++                // The frame narrows by the removed column.
++                let first = first.map(|first| if first > index { first - 1 } else { first });
++                if let (Some(first), Some(width)) = (first, width)
++                    && let Some(frame) = self.floating.get_mut(first)
++                    && frame.rect.width() - width > 1.0
++                {
++                    frame.rect.max.x -= width;
++                }
++            }
++            (None, None) => {}
++        }
++        self.sync_joins();
++        Some(removed)
++    }
++
++    /// Joins the moving column to the row of the window at `anchor`, as a new window beside the anchor's column:
++    /// after it in reading order, or before it. The frame widens by the new column, which is as wide as it was where
++    /// it came from, or else as the anchor's column. The frame keeps its window, so its OS window stays: a column
++    /// joined before the first one takes the first window's place in the frame, and the first column moves into the
++    /// new window after it.
++    pub(super) fn join_window(&mut self, anchor: usize, moving: Moving<P>, after: bool, id: u64) -> Result<(), DockError> {
++        let first = self.frame_of(anchor).ok_or(DockError::MissingTarget)?;
++        let anchor_width = self.window_column_width(anchor).ok_or(DockError::MissingTarget)?;
++        let width = moving.column.width.filter(|width| width.is_finite() && *width > 0.0).unwrap_or(anchor_width);
++        let mut column = moving.into_window_column();
++        column.iconic = false;
++        let anchor_id = self.floating[anchor].id;
++        let frame = self.floating[first].rect;
++        let cell = Rect::from_min_max(pos2(frame.max.x, frame.min.y), pos2(frame.max.x + width, frame.max.y));
++        if after || self.floating[anchor].joined.is_some() {
++            let joined = if after { Some(anchor_id) } else { self.floating[anchor].joined };
++            let follower = self.floating.iter().position(|window| window.joined == joined && joined.is_some() && window.id != id);
++            let follower = if after { follower } else { Some(anchor) };
++            if let Some(follower) = follower {
++                self.floating[follower].joined = Some(id);
++            }
++            self.floating.push(Floating { joined, ..Floating::new(id, column, cell) });
++        } else {
++            // Before the first column: the new column takes the first window's place, and the first column moves into
++            // a new window right after it, at its own width.
++            let old = std::mem::replace(&mut self.floating[anchor].column, column);
++            let follower = self.floating.iter().position(|window| window.joined == Some(anchor_id));
++            if let Some(follower) = follower {
++                self.floating[follower].joined = Some(id);
++            }
++            let moved = Rect::from_min_max(pos2(frame.max.x, frame.min.y), pos2(frame.max.x + anchor_width, frame.max.y));
++            self.floating.push(Floating { joined: Some(anchor_id), ..Floating::new(id, old, moved) });
++        }
++        if let Some(window) = self.floating.get_mut(first) {
++            window.rect.max.x += width;
++        }
++        self.sync_joins();
++        Ok(())
++    }
++}
+diff --git a/crates/behavior/src/dock/layout.rs b/crates/behavior/src/dock/layout.rs
+index ee538c12f..3745a5351 100644
+--- a/crates/behavior/src/dock/layout.rs
++++ b/crates/behavior/src/dock/layout.rs
+@@ -68,6 +68,7 @@ impl<P> Layout<P> {
+     pub fn new(root: Option<Node<P>>, floating: Vec<Floating<P>>) -> Self {
+         let mut layout = Self { root, floating, next_window: 0 };
+         layout.next_window = layout.window_floor();
++        layout.repair_joins();
+         layout
+     }
+ 
+diff --git a/crates/behavior/src/dock/mod.rs b/crates/behavior/src/dock/mod.rs
+index dedd82c87..dff69eb0c 100644
+--- a/crates/behavior/src/dock/mod.rs
++++ b/crates/behavior/src/dock/mod.rs
+@@ -20,6 +20,7 @@ mod action;
+ mod edit;
+ mod groups;
+ mod inner;
++mod joins;
+ mod layout;
+ mod limits;
+ mod node;
+diff --git a/crates/behavior/src/dock/node.rs b/crates/behavior/src/dock/node.rs
+index d44d1dc45..336dc9422 100644
+--- a/crates/behavior/src/dock/node.rs
++++ b/crates/behavior/src/dock/node.rs
+@@ -95,11 +95,21 @@ pub struct Floating<P> {
+     /// title row's double arrow sits at that end. `None`: the edge nearer `rect`, which the area takes. Collapsing
+     /// the column clears it, so the strip hangs from the edge the expanded window showed.
+     pub edge: Option<DockEdge>,
++    /// The id of the window this one is joined to: its column shows after that window's columns, in reading order,
++    /// inside that window's frame, and it has no frame of its own. `None`: a window with its own frame, the first
++    /// of the windows joined to it. A joined window's `rect` is the cell its column takes in the frame; the first
++    /// window's `rect` is the whole frame. A link to a window the layout does not hold, or one that loops, is
++    /// dropped when the layout is built ([`Layout::new`](super::Layout::new)).
++    pub joined: Option<u64>,
+ }
+ 
+ impl<P: PartialEq> PartialEq for Floating<P> {
+     fn eq(&self, other: &Self) -> bool {
+-        self.column == other.column && self.rect == other.rect && self.native == other.native && self.edge == other.edge
++        self.column == other.column
++            && self.rect == other.rect
++            && self.native == other.native
++            && self.edge == other.edge
++            && self.joined == other.joined
+     }
+ }
+ 
+@@ -132,7 +142,7 @@ impl<P> Floating<P> {
+     /// from [`Layout::fresh_window_id`](super::Layout::fresh_window_id). The same id is the same window, and the same
+     /// OS window, on every frame.
+     pub fn new(id: u64, column: Column<P>, rect: Rect) -> Self {
+-        Self { id, column, rect, native: None, edge: None }
++        Self { id, column, rect, native: None, edge: None, joined: None }
+     }
+ 
+     /// The window `id` with one group.
+@@ -211,6 +221,8 @@ pub(super) mod floating_serde {
+         native: Option<&'a Placement>,
+         #[serde(skip_serializing_if = "Option::is_none")]
+         edge: Option<DockEdge>,
++        #[serde(skip_serializing_if = "Option::is_none")]
++        joined: Option<u64>,
+     }
+ 
+     /// One expanded column holding one group with no state of its own: what v1 can hold.
+@@ -228,11 +240,18 @@ pub(super) mod floating_serde {
+     impl<P: Serialize> Serialize for Floating<P> {
+         fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+             match self.column.groups.as_slice() {
+-                [group] if self.native.is_none() && self.edge.is_none() && plain(&self.column, group) => {
++                [group] if self.native.is_none() && self.edge.is_none() && self.joined.is_none() && plain(&self.column, group) => {
+                     V1 { id: self.id, panels: &group.panels, active: group.active, rect: to_array(self.rect) }.serialize(serializer)
+                 }
+-                _ => V4 { id: self.id, column: &self.column, rect: to_array(self.rect), native: self.native.as_ref(), edge: self.edge }
+-                    .serialize(serializer),
++                _ => V4 {
++                    id: self.id,
++                    column: &self.column,
++                    rect: to_array(self.rect),
++                    native: self.native.as_ref(),
++                    edge: self.edge,
++                    joined: self.joined,
++                }
++                .serialize(serializer),
+             }
+         }
+     }
+@@ -252,6 +271,7 @@ pub(super) mod floating_serde {
+         native: Option<Placement>,
+         minimized: bool,
+         edge: Option<DockEdge>,
++        joined: Option<u64>,
+     }
+ 
+     /// A saved value, or nothing in its place when it does not parse.
+@@ -276,7 +296,7 @@ pub(super) mod floating_serde {
+             use serde::de::{MapAccess, Visitor};
+             use std::marker::PhantomData;
+ 
+-            const FIELDS: &[&str] = &["id", "column", "root", "groups", "panels", "active", "rect", "native", "minimized", "edge"];
++            const FIELDS: &[&str] = &["id", "column", "root", "groups", "panels", "active", "rect", "native", "minimized", "edge", "joined"];
+             struct V<P>(PhantomData<P>);
+ 
+             impl<'de, P: Deserialize<'de>> Visitor<'de> for V<P> {
+@@ -298,6 +318,7 @@ pub(super) mod floating_serde {
+                         native: None,
+                         minimized: false,
+                         edge: None,
++                        joined: None,
+                     };
+                     while let Some(key) = map.next_key::<String>()? {
+                         match key.as_str() {
+@@ -311,6 +332,8 @@ pub(super) mod floating_serde {
+                             "native" => repr.native = map.next_value::<Option<Parsed<Placement>>>()?.and_then(Parsed::value),
+                             "minimized" => repr.minimized = map.next_value()?,
+                             "edge" => repr.edge = map.next_value()?,
++                            // A link that does not parse is no link: the window keeps a frame of its own.
++                            "joined" => repr.joined = map.next_value::<Option<Parsed<u64>>>()?.and_then(Parsed::value),
+                             _ => {
+                                 map.next_value::<IgnoredAny>()?;
+                             }
+@@ -331,7 +354,7 @@ pub(super) mod floating_serde {
+         /// The windows the saved window becomes, first to last, each with its saved id: the first keeps the saved
+         /// window's, the others have none.
+         fn into_windows<E: serde::de::Error>(self) -> Result<Vec<Saved<P>>, E> {
+-            let Repr { id, column, root, groups, panels, active, rect, native, minimized, edge } = self;
++            let Repr { id, column, root, groups, panels, active, rect, native, minimized, edge, joined } = self;
+             let rect = from_array(rect.ok_or_else(|| E::missing_field("rect"))?);
+             let columns = match (column, root, groups, panels) {
+                 (Some(column), None, None, None) => vec![(column, rect)],
+@@ -356,8 +379,11 @@ pub(super) mod floating_serde {
+                 return Err(E::invalid_length(0, &"at least one group"));
+             }
+             let native = native.and_then(|native| native.repaired());
+-            let mut id = id;
+-            Ok(columns.into_iter().map(|(column, rect)| (id.take(), Floating { id: 0, column, rect, native: native.clone(), edge })).collect())
++            let (mut id, mut joined) = (id, joined);
++            Ok(columns
++                .into_iter()
++                .map(|(column, rect)| (id.take(), Floating { id: 0, column, rect, native: native.clone(), edge, joined: joined.take() }))
++                .collect())
+         }
+     }
+ 
+diff --git a/crates/behavior/src/dock/workspace.rs b/crates/behavior/src/dock/workspace.rs
+index 2adae92b0..e07a00999 100644
+--- a/crates/behavior/src/dock/workspace.rs
++++ b/crates/behavior/src/dock/workspace.rs
+@@ -720,6 +720,7 @@ fn reversed<P: Clone + Eq>(hidden: &Location<P>, location: &Location<P>, panel:
+         DockPlacement::Split(DockSide::Bottom) => (DockPlacement::Split(DockSide::Top), location.size),
+         DockPlacement::Group { below, .. } => (DockPlacement::Group { below: !below, height: None }, None),
+         DockPlacement::Column { after } => (DockPlacement::Column { after: !after }, None),
++        DockPlacement::Join { after } => (DockPlacement::Join { after: !after }, None),
+         DockPlacement::SplitSized { zone, .. } => match zone {
+             DockSide::Start => (DockPlacement::Split(DockSide::End), location.size),
+             DockSide::End => (DockPlacement::Split(DockSide::Start), location.size),
+diff --git a/crates/behavior/tests/dock_joins.rs b/crates/behavior/tests/dock_joins.rs
+new file mode 100644
+index 000000000..5df143744
+--- /dev/null
++++ b/crates/behavior/tests/dock_joins.rs
+@@ -0,0 +1,117 @@
++//! Floating windows joined side by side into one frame.
++
++use craft_behavior::Axis;
++use craft_behavior::dock::{Action, Column, DockEdge, DockError, DockPlacement, DockSide, Floating, Group, Layout, Node, SplitSize, Target};
++use emath::{Rect, pos2, vec2};
++
++fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
++    Rect::from_min_size(pos2(x, y), vec2(w, h))
++}
++
++fn frame() -> Rect {
++    rect(100.0, 100.0, 300.0, 400.0)
++}
++
++/// Frame tabs [1]; an end dock with a column of [2] 200 points wide; a floating window 101 of [6].
++fn layout() -> Layout<u32> {
++    let dock = Node::dock(DockEdge::End, vec![Column::new(vec![Group::new(vec![2], 0)]).with_width(200.0)]);
++    let root = Node::split(Axis::X, SplitSize::FixedSecond(300.0), Node::tabs(vec![1], 0), dock);
++    Layout::new(Some(root), vec![Floating::single(101, vec![6], 0, frame())])
++}
++
++fn window_of(layout: &Layout<u32>, panel: u32) -> usize {
++    layout.floating.iter().position(|window| window.contains(&panel)).unwrap()
++}
++
++/// The panels of each column of the frame that shows `panel`, in reading order.
++fn row(layout: &Layout<u32>, panel: u32) -> Vec<Vec<u32>> {
++    let first = layout.frame_of(window_of(layout, panel)).unwrap();
++    layout.joined_row(first).into_iter().map(|at| layout.floating[at].panels().copied().collect()).collect()
++}
++
++fn frame_rect(layout: &Layout<u32>, panel: u32) -> Rect {
++    layout.floating[layout.frame_of(window_of(layout, panel)).unwrap()].rect
++}
++
++#[test]
++fn a_drop_on_a_floating_windows_side_joins_a_column_only_when_asked() {
++    let layout = layout();
++    for side in [DockSide::Start, DockSide::End] {
++        assert_eq!(DockPlacement::for_zone(&layout, &6, side), Err(DockError::InvalidPlacement), "{side:?}");
++    }
++    assert_eq!(DockPlacement::for_zone_joining(&layout, &6, DockSide::End, true), Ok(DockPlacement::join(true)));
++    assert_eq!(DockPlacement::for_zone_joining(&layout, &6, DockSide::Start, true), Ok(DockPlacement::join(false)));
++    // Only a floating anchor joins: a docked one keeps its own placements.
++    assert_eq!(DockPlacement::for_zone_joining(&layout, &2, DockSide::End, true), DockPlacement::for_zone(&layout, &2, DockSide::End));
++    let mut docked = layout.clone();
++    assert_eq!(docked.apply(Action::move_group(6, Target::at(2, DockPlacement::join(true)))), Err(DockError::InvalidPlacement));
++}
++
++#[test]
++fn a_column_joined_after_widens_the_frame_and_leaving_narrows_it_again() {
++    let mut layout = layout();
++    let before = frame_rect(&layout, 6);
++    layout.apply(Action::move_group(2, Target::at(6, DockPlacement::join(true)))).unwrap();
++    assert_eq!(row(&layout, 6), vec![vec![6], vec![2]]);
++    let widened = frame_rect(&layout, 6);
++    assert_eq!(widened.min, before.min, "the frame keeps its place");
++    assert!(widened.width() > before.width(), "the frame widens by the joined column");
++    assert_eq!(layout.floating[layout.frame_of(window_of(&layout, 2)).unwrap()].id, 101, "the frame keeps its window");
++    let cells = layout.row_cells(layout.frame_of(window_of(&layout, 6)).unwrap(), widened, false);
++    assert!(cells[0].1.right() <= cells[1].1.left() + 0.01, "the joined column shows after the first one");
++
++    layout.apply(Action::move_group(2, Target::new_dock(DockEdge::End))).unwrap();
++    assert_eq!(row(&layout, 6), vec![vec![6]]);
++    assert!((frame_rect(&layout, 6).width() - before.width()).abs() < 0.01, "the frame narrows back by the column");
++}
++
++#[test]
++fn a_column_joined_before_the_first_takes_its_place_and_the_frame_keeps_its_window() {
++    let mut layout = layout();
++    layout.apply(Action::move_group(2, Target::at(6, DockPlacement::join(false)))).unwrap();
++    assert_eq!(row(&layout, 6), vec![vec![2], vec![6]]);
++    assert_eq!(layout.floating[window_of(&layout, 2)].id, 101, "the frame's window, and its OS window, stay");
++}
++
++#[test]
++fn when_the_first_column_leaves_the_next_takes_over_the_frame() {
++    let mut layout = layout();
++    layout.apply(Action::move_panel(1, Target::at(6, DockPlacement::join(true)))).unwrap();
++    layout.apply(Action::move_panel(2, Target::at(1, DockPlacement::join(true)))).unwrap();
++    assert_eq!(row(&layout, 6), vec![vec![6], vec![1], vec![2]]);
++    let joined = frame_rect(&layout, 6);
++    layout.apply(Action::close(6)).unwrap();
++    assert_eq!(row(&layout, 1), vec![vec![1], vec![2]]);
++    let taken = frame_rect(&layout, 1);
++    assert!(taken.width() < joined.width(), "the frame narrows by the first column");
++    assert_eq!(taken.right(), joined.right(), "the columns that stay keep their place");
++}
++
++#[test]
++fn joined_windows_save_and_load_and_a_bad_link_loads_as_a_window_of_its_own() {
++    let mut layout = layout();
++    layout.apply(Action::move_group(2, Target::at(6, DockPlacement::join(true)))).unwrap();
++    let saved = serde_json::to_string(&layout).unwrap();
++    let back: Layout<u32> = serde_json::from_str(&saved).unwrap();
++    assert_eq!(back, layout, "the link is saved");
++
++    // A file from before joined windows has no link, and every window keeps its own frame.
++    let older = r#"{"root": null, "floating": [{"id": 5, "panels": [6], "active": 0, "rect": [100.0, 100.0, 300.0, 400.0]}]}"#;
++    let older: Layout<u32> = serde_json::from_str(older).unwrap();
++    assert_eq!(older.floating[0].joined, None);
++
++    // A link to no window, a loop and a link that does not parse load as windows of their own.
++    let bad = r#"{"root": null, "floating": [
++        {"id": 1, "column": {"groups": [{"panels": [1], "active": 0}]}, "rect": [0.0, 0.0, 100.0, 100.0], "joined": 9},
++        {"id": 2, "column": {"groups": [{"panels": [2], "active": 0}]}, "rect": [0.0, 0.0, 100.0, 100.0], "joined": 3},
++        {"id": 3, "column": {"groups": [{"panels": [3], "active": 0}]}, "rect": [0.0, 0.0, 100.0, 100.0], "joined": 2},
++        {"id": 4, "column": {"groups": [{"panels": [4], "active": 0}]}, "rect": [0.0, 0.0, 100.0, 100.0], "joined": "x"}
++    ]}"#;
++    let mut bad: Layout<u32> = serde_json::from_str(bad).unwrap();
++    assert!(bad.validate().is_ok());
++    assert_eq!(bad.floating[0].joined, None, "a link to no window");
++    assert_eq!(bad.floating[3].joined, None, "a link that does not parse");
++    let frames = (0..bad.floating.len()).filter(|at| !bad.joined_row(*at).is_empty()).count();
++    assert!(frames >= 3, "the loop is broken into a row with a frame");
++    assert!(bad.apply(Action::move_floating(2, rect(10.0, 10.0, 200.0, 200.0))).is_ok());
++}
+diff --git a/crates/behavior/tests/main.rs b/crates/behavior/tests/main.rs
+index d01da9d64..6e414d8d0 100644
+--- a/crates/behavior/tests/main.rs
++++ b/crates/behavior/tests/main.rs
+@@ -6,6 +6,7 @@ mod codec_override;
+ mod digit_keys;
+ mod dock;
+ mod dock_apply;
++mod dock_joins;
+ mod fit;
+ #[path = "geometry/main.rs"]
+ mod geometry;
+diff --git a/crates/ui-panels/src/docking/config.rs b/crates/ui-panels/src/docking/config.rs
+index 12ca2cea7..8e9c82d83 100644
+--- a/crates/ui-panels/src/docking/config.rs
++++ b/crates/ui-panels/src/docking/config.rs
+@@ -149,6 +149,12 @@ pub struct DockConfig {
+     /// active look around it, or [`ActiveLook::Control`] beside [`PanelTabLook::Block`] tabs). The panels' own
+     /// controls keep the look around the dock.
+     pub rail_active_look: Option<ActiveLook>,
++    /// A floating window's groups take a drop on their start and end sides too: the dropped panels join the window
++    /// as a column beside the group's column, and the window widens by it ([`DockPlacement::Join`]). Off: a floating
++    /// window is one column, and only its top, bottom and middle take a drop.
++    ///
++    /// [`DockPlacement::Join`]: craft_behavior::dock::DockPlacement::Join
++    pub join_floating_sides: bool,
+ }
+ 
+ /// Where a group's panel menu lists the dock's rows (Close, Float, Move, Maximize) against the host's own rows.
+@@ -194,11 +200,19 @@ impl Default for DockConfig {
+             current_outline: false,
+             menu_order: DockMenuOrder::HostFirst,
+             rail_active_look: None,
++            join_floating_sides: false,
+         }
+     }
+ }
+ 
+ impl DockConfig {
++    /// Floating windows that take drops on their sides on or off ([`join_floating_sides`](Self::join_floating_sides)).
++    #[must_use]
++    pub fn join_floating_sides(mut self, on: bool) -> Self {
++        self.join_floating_sides = on;
++        self
++    }
++
+     /// What the icons of docked iconic columns open.
+     #[must_use]
+     pub fn iconic_mode(mut self, mode: IconicMode) -> Self {
+diff --git a/crates/ui-panels/src/docking/drop.rs b/crates/ui-panels/src/docking/drop.rs
+index b28938dc3..5102dd49e 100644
+--- a/crates/ui-panels/src/docking/drop.rs
++++ b/crates/ui-panels/src/docking/drop.rs
+@@ -180,8 +180,9 @@ fn action_for<P: Clone + Eq + Hash>(
+     spot: &DockSpot<P>,
+     unit: &DragUnit<P>,
+     permissions: &dyn Fn(&P) -> Permissions,
++    joins: bool,
+ ) -> Option<(Action<P>, Layout<P>)> {
+-    let action = spot_action(layout, spot, unit, permissions)?;
++    let action = spot_action(layout, spot, unit, permissions, joins)?;
+     let after = applied(layout, &action, permissions)?;
+     Some((action, after))
+ }
+@@ -191,6 +192,7 @@ fn spot_action<P: Clone + Eq + Hash>(
+     spot: &DockSpot<P>,
+     unit: &DragUnit<P>,
+     permissions: &dyn Fn(&P) -> Permissions,
++    joins: bool,
+ ) -> Option<Action<P>> {
+     if !permissions(unit.lead()).movable {
+         return None;
+@@ -208,7 +210,7 @@ fn spot_action<P: Clone + Eq + Hash>(
+                 return None;
+             }
+             let destination = outside(layout, anchor, &moved)?;
+-            let placement = DockPlacement::for_zone(layout, &destination, *side).ok()?;
++            let placement = DockPlacement::for_zone_joining(layout, &destination, *side, joins).ok()?;
+             place(destination, placement)
+         }
+         DockSpot::Edge(side) => {
+@@ -242,6 +244,33 @@ fn spot_action<P: Clone + Eq + Hash>(
+     }
+ }
+ 
++/// The share of a group's width the band that marks a joining drop takes.
++const JOIN_BAND_SHARE: f32 = 0.125;
++
++/// The band a drop that joins a column beside a floating window's group marks: a strip along the side of the group's
++/// rect `applies` the column joins on, [`JOIN_BAND_SHARE`] of its width. `None` for any other drop.
++fn join_band<P>(action: &Action<P>, spot: &DockSpot<P>, applies: Rect, rtl: bool) -> Option<Rect> {
++    let joins = matches!(
++        action,
++        Action::Move { placement: DockPlacement::Join { .. }, .. }
++            | Action::MovePanel { to: Target::At { placement: DockPlacement::Join { .. }, .. }, .. }
++            | Action::MoveGroup { to: Target::At { placement: DockPlacement::Join { .. }, .. }, .. }
++            | Action::MoveColumn { to: Target::At { placement: DockPlacement::Join { .. }, .. }, .. }
++            | Action::MoveWindow { to: Target::At { placement: DockPlacement::Join { .. }, .. }, .. }
++    );
++    let DockSpot::Group { side, .. } = spot else { return None };
++    if !joins {
++        return None;
++    }
++    let width = applies.width() * JOIN_BAND_SHARE;
++    let at_left = (*side == DockSide::Start) != rtl;
++    Some(if at_left {
++        Rect::from_min_max(applies.min, Pos2::new(applies.left() + width, applies.bottom()))
++    } else {
++        Rect::from_min_max(Pos2::new(applies.right() - width, applies.top()), applies.max)
++    })
++}
++
+ /// The action that floats `unit` in a window under `at`, inside the area of `space`, at [`FloatSpace::size_of`] with
+ /// `source` the size the unit had where the drag started, and the outline the ghost paints for it. The pointer sits in
+ /// the middle of the window's title row.
+@@ -300,7 +329,7 @@ where
+ {
+     let unit = drag.unit(layout)?;
+     let (spot, _) = DockTargets::<P>::resolve(ctx, dock, at)?;
+-    action_for(layout, &spot, &unit, permissions).map(|(action, _)| action)
++    action_for(layout, &spot, &unit, permissions, false).map(|(action, _)| action)
+ }
+ 
+ /// The drop target of one dock over one layout, for a tab drag ([`PanelDrag`]) and a group drag ([`GroupDrag`]).
+@@ -329,12 +358,26 @@ pub struct DockDropTarget<'a, P> {
+     pub title_bar_docks: bool,
+     /// How the dock lays out its panels, for the region a drop gives them. Without it every mark is the spot's.
+     pub placing: Option<Placing<'a, P>>,
++    /// A drop on the start or end side of a floating window's group joins a column beside it
++    /// (`DockConfig::join_floating_sides`); its mark is a band along that side.
++    pub joins: bool,
+ }
+ 
+ impl<'a, P> DockDropTarget<'a, P> {
+     /// The target of `dock` over `layout`: it docks on spots and floats nothing until `space` is set.
+     pub fn new(ctx: &'a Context, dock: Id, layout: &'a Layout<P>, permissions: &'a dyn Fn(&P) -> Permissions) -> Self {
+-        DockDropTarget { ctx, dock, layout, permissions, rtl: false, space: None, float_on_empty: false, title_bar_docks: true, placing: None }
++        DockDropTarget {
++            ctx,
++            dock,
++            layout,
++            permissions,
++            rtl: false,
++            space: None,
++            float_on_empty: false,
++            title_bar_docks: true,
++            placing: None,
++            joins: false,
++        }
+     }
+ }
+ 
+@@ -352,7 +395,10 @@ impl<P: Clone + Eq + Hash + Send + 'static> DockDropTarget<'_, P> {
+             return None;
+         }
+         if let Some((spot, applies)) = DockTargets::<P>::resolve(self.ctx, self.dock, at) {
+-            if let Some((action, after)) = action_for(self.layout, &spot, &unit, self.permissions) {
++            if let Some((action, after)) = action_for(self.layout, &spot, &unit, self.permissions, self.joins) {
++                if let Some(band) = join_band(&action, &spot, applies, self.rtl) {
++                    return Some(DockDropped { action, mark: DropMark::region(band) });
++                }
+                 let mark = match self.region(&spot, &unit, &after) {
+                     Some(area) => match spot.tab_line(applies, self.rtl) {
+                         Some([from, to]) => DropMark::region_at(area, from, to),
+diff --git a/crates/ui-panels/src/docking/group.rs b/crates/ui-panels/src/docking/group.rs
+index 5c52f1485..07246241f 100644
+--- a/crates/ui-panels/src/docking/group.rs
++++ b/crates/ui-panels/src/docking/group.rs
+@@ -440,6 +440,10 @@ pub struct DockGroup<'a, P: Clone + Hash + Send + Sync + 'static> {
+     /// sides take no drop, and its top, bottom and middle zones reach across them.
+     #[prop(flag)]
+     in_window: bool,
++    /// In a floating window, the body's start and end sides take a drop too, which joins a column beside the
++    /// group's (`DockConfig::join_floating_sides`).
++    #[prop]
++    joins_sides: bool,
+     /// The group is the dock's current one (`DockConfig::current_outline`): its body shows the current outline.
+     #[prop(flag)]
+     current: bool,
+@@ -520,6 +524,7 @@ impl<'a, P: Clone + Hash + Send + Sync + PartialEq + Debug + 'static> DockGroup<
+             dock: None,
+             zones: ZoneRule::Fraction,
+             in_window: false,
++            joins_sides: false,
+             current: false,
+             host_body: false,
+             menu: None,
+@@ -824,8 +829,9 @@ impl<P: Clone + PartialEq + Debug + Hash + Send + Sync + 'static> Component for
+         let body = Rect::from_min_max(Pos2::new(rect.left(), strip.bottom()), rect.max);
+         for (side, zone) in self.zones.zones(body, &cx.style.sizes, rtl) {
+             let zone = match side {
++                DockSide::Start | DockSide::End if self.in_window && self.joins_sides => zone,
+                 DockSide::Start | DockSide::End if self.in_window => continue,
+-                _ if self.in_window => Rect::from_x_y_ranges(body.x_range(), zone.y_range()),
++                _ if self.in_window && !self.joins_sides => Rect::from_x_y_ranges(body.x_range(), zone.y_range()),
+                 _ => zone,
+             };
+             DockTargets::<P>::register_in(&cx.core.ctx, dock, DockSpot::group(self.anchor.clone(), side), zone, rect);
+diff --git a/crates/ui-patterns/src/patterns/dock/area.rs b/crates/ui-patterns/src/patterns/dock/area.rs
+index 40c16654c..63957d88f 100644
+--- a/crates/ui-patterns/src/patterns/dock/area.rs
++++ b/crates/ui-patterns/src/patterns/dock/area.rs
+@@ -1851,7 +1851,7 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
+                 .tab_look(scene.config.tab_look)
+                 .command_states(states.clone());
+             if look.in_window {
+-                group = group.in_window();
++                group = group.in_window().joins_sides(scene.config.join_floating_sides);
+             }
+             if scene.config.current_outline && scene.current_panel == Some(&members[at]) {
+                 group = group.current();
+@@ -2861,6 +2861,31 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
+         }
+     }
+ 
++    /// The columns of the frame of the floating window at `index` in `room`, its body: a frame of joined windows
++    /// shows their columns side by side, in reading order ([`Layout::row_cells`]); a collapsed first column shows
++    /// alone, as the strip of icons the frame collapses to. `place` is the edge the frame keeps to, the rect its
++    /// layers stay within and the open flyout.
++    fn show_row(&mut self, ui: &mut Ui, name: &Label, index: usize, room: Rect, place: (DockEdge, Rect, &Option<P>)) {
++        let scene = self.scene;
++        let (edge, within, open) = place;
++        let Some(window) = scene.layout.floating.get(index) else { return };
++        let cells = if window.column.iconic { vec![(index, room)] } else { scene.layout.row_cells(index, room, scene.rtl) };
++        for (at, cell) in cells {
++            let shown = &scene.layout.floating[at];
++            let column_at = ColumnAt { cell, edge, bar: ColumnBar::Window, within, open: open.clone(), card: None };
++            self.shown_column(ui, name, &shown.column, column_at, shown.id);
++        }
++    }
++
++    /// Closes every window of the frame `row` ([`Layout::joined_row`]), last first, so each closes as it shows.
++    fn close_row(&mut self, row: &[usize]) {
++        for at in row.iter().rev() {
++            if let Some(first) = self.scene.layout.floating.get(*at).and_then(|window| window.panels().next()) {
++                self.report.actions.push(Action::close_window(first.clone()));
++            }
++        }
++    }
++
+     /// The floating windows of the pruned layout, each a `FloatingGroup` holding its one column, drawn as a dock
+     /// column is with the window's title row as the column's bar, in an OS window where the config, the platform and
+     /// its panels allow one. A window takes the drops over it on its own layer, from the spots its column registers in
+@@ -2901,15 +2926,19 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
+         let protected = |panel: &P| scene.permissions(panel).is_protected();
+         let spec_of = |panel: &P| scene.spec(panel).clone();
+         let mut moved = None;
+-        for window in &scene.layout.floating {
+-            let Some(anchor) = window.panels().next().cloned() else { continue };
++        for (index, window) in scene.layout.floating.iter().enumerate() {
++            // A window joined into another's frame shows there, as a column of that frame (`Floating::joined`).
++            let row = scene.layout.joined_row(index);
++            let Some(anchor) = row.first().and_then(|_| window.panels().next()).cloned() else { continue };
++            // Every panel the frame shows: its own column's, then each joined column's.
++            let row_panels = || row.iter().flat_map(|at| scene.layout.floating[*at].panels());
+             // The window's menu acts on the shown panel of its top group.
+             let active = window.groups().first().and_then(Group::active_panel).cloned().unwrap_or_else(|| anchor.clone());
+-            let specs: Vec<PanelSpec> = window.panels().map(|panel| scene.spec(panel).clone()).collect();
+-            let rights: Vec<Permissions> = window.panels().map(|panel| scene.permissions(panel)).collect();
++            let specs: Vec<PanelSpec> = row_panels().map(|panel| scene.spec(panel).clone()).collect();
++            let rights: Vec<Permissions> = row_panels().map(|panel| scene.permissions(panel)).collect();
+             let dock = scene.dock.with(("floating", window.id));
+             let group_id = dock.with("window");
+-            let continued = scene.continue_move.filter(|(panel, _)| window.panels().any(|held| held == *panel)).map(|(_, grab)| grab);
++            let continued = scene.continue_move.filter(|(panel, _)| row_panels().any(|held| held == *panel)).map(|(_, grab)| grab);
+             // An OS window lays out at its own monitor's scale, which sizes its chrome; one in the app window at the
+             // main window's. A grip title row draws no rule under it.
+             let ruled = !scene.config.floating_grip;
+@@ -2933,6 +2962,7 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
+             target.space = Some(scene.space);
+             target.float_on_empty = scene.config.float_on_empty_drop;
+             target.title_bar_docks = scene.config.title_bar_docks;
++            target.joins = scene.config.join_floating_sides;
+             // The scene's layout is the pruned view the windows show, so the placing hides nothing more.
+             target.placing = Some(Placing::new(scene.sizes, &spec_of, &protected).window(window.id));
+             // The window is an instance of the group scope: its menu's command rows reach it, and run on its active
+@@ -2982,13 +3012,13 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
+                 group = group.scale(scale);
+             }
+             // The host's focus request brings the window that holds its panel to the front.
+-            if scene.focus.is_some_and(|focus| window.panels().any(|held| held == focus)) {
++            if scene.focus.is_some_and(|focus| row_panels().any(|held| held == focus)) {
+                 group = group.raise();
+             }
+             if let Some(grab) = continued {
+                 group = group.continue_move(grab);
+             }
+-            if scene.raise.is_some_and(|raised| window.panels().any(|held| held == raised)) {
++            if scene.raise.is_some_and(|raised| row_panels().any(|held| held == raised)) {
+                 group = group.raise();
+             }
+             group = match opening.spec.clone() {
+@@ -3016,9 +3046,8 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
+                 // An OS window's flyouts and other layers take the room around the window (`overlay::layer_room`); an
+                 // in-app window's stay in the float area.
+                 let within = if opening.spec.is_some() { Rect::NOTHING } else { scene.bounds };
+-                let at = ColumnAt { cell: body.rect, edge, bar: ColumnBar::Window, within, open: open.clone(), card: None };
+                 let name = Label::from(body.words::<DockWords>().panels.as_str().to_owned());
+-                self.shown_column(ui, &name, &window.column, at, window.id);
++                self.show_row(ui, &name, index, body.rect, (edge, within, open));
+             });
+             self.dock = area_dock;
+             let output = shown.output;
+@@ -3108,7 +3137,7 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
+             }
+             // The OS close of a native window arrives here as well, also where the title row offers no Close.
+             if output.action == Some(HeaderAction::Close) && rights.iter().all(|rights| rights.closable) {
+-                self.report.actions.push(Action::close_window(anchor.clone()));
++                self.close_row(&row);
+             }
+             if let Some(item) = picked.get() {
+                 self.pick(&active, item);
