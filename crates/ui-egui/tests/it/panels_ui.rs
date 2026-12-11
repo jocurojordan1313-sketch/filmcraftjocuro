@@ -79,7 +79,7 @@ fn every_panel_opens_from_the_window_menu() {
     let menu = d.ok("ui.menu.list", json!({}));
     let window: Vec<String> =
         menu.as_array().unwrap().iter().filter(|m| m["path"] == json!(["Window"])).filter_map(|m| m["label"].as_str().map(str::to_string)).collect();
-    for p in ["Events", "Video Scopes", "Metadata", "Progress", "Project Notes", "Reference Monitor", "Timecode", "Yoink"] {
+    for p in ["Events", "Video Scopes", "Metadata", "Progress", "Project Notes", "Reference Monitor", "Timecode", "Gimme that!"] {
         assert!(window.iter().any(|w| w == p), "{p} not in Window: {window:?}");
     }
     for (panel, key) in [
@@ -1171,7 +1171,7 @@ fn restore_program_monitor_rebuilds_each_workspace_startup_slot() {
     }
 }
 
-/// Bin Goblin: the Yoink panel opens from the Window menu, takes pasted links, and asks
+/// Bin Goblin: the "Gimme that!" (Yoink) panel opens from the Window menu, takes pasted links, and asks
 /// `yoink.download` for only the web links it was given.
 #[test]
 fn yoink_panel_takes_pasted_links() {

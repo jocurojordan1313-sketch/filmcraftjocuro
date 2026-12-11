@@ -41,7 +41,7 @@ pub(crate) fn commands() -> Vec<CommandSpec> {
     vec![
         CommandSpec {
             id: CMD,
-            label: "Yoink…",
+            label: "Gimme that! Download…",
             menu: &[],
             shortcut: None,
             params: r#"{"urls":[str],"mode":"video|audio|both"="video","quality":"720|1080|1440|2160|best"="1080","audioFormat":"m4a|mp3|wav"="m4a","trimStart":str?,"trimEnd":str?,"cookies":"none|chrome|safari|firefox|edge|brave"="none","playlist":bool=false,"folder":str?,"bin":str="Yoink Downloads","wait":bool=false}"#,
@@ -52,7 +52,7 @@ pub(crate) fn commands() -> Vec<CommandSpec> {
         },
         CommandSpec {
             id: "yoink.status",
-            label: "Yoink Status",
+            label: "Gimme that! Status",
             menu: &[],
             shortcut: None,
             params: "{}",
@@ -212,7 +212,7 @@ impl Tools {
             missing.push("ffmpeg");
         }
         (!missing.is_empty())
-            .then(|| format!("Yoink needs {} on this Mac. In Terminal, run: brew install {}, then try again.", missing.join(" and "), missing.join(" ")))
+            .then(|| format!("Gimme that! needs {} on this Mac. In Terminal, run: brew install {}, then try again.", missing.join(" and "), missing.join(" ")))
     }
 
     fn to_json(&self) -> Value {
@@ -401,28 +401,28 @@ fn download(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(CMD, "paste at least one link (starting with http)"));
     }
     if urls.len() > MAX_LINKS {
-        return Err(bad(CMD, format!("Yoink takes at most {MAX_LINKS} links at a time")));
+        return Err(bad(CMD, format!("Gimme that! takes at most {MAX_LINKS} links at a time")));
     }
     let options = options_p(p)?;
     let bin = str_p(p, "bin").map(str::trim).unwrap_or(DEFAULT_BIN).to_string();
     let folder = match str_p(p, "folder").map(str::trim).filter(|f| !f.is_empty()) {
         Some(f) => PathBuf::from(f),
-        None => default_folder().ok_or_else(|| EngineError::Other("Yoink can't find your home folder; give it a `folder`".into()))?,
+        None => default_folder().ok_or_else(|| EngineError::Other("Gimme that! can't find your home folder; give it a `folder`".into()))?,
     };
     if !folder.is_absolute() {
         return Err(bad(CMD, "`folder` must be a full path"));
     }
     if cfg!(target_arch = "wasm32") {
-        return Err(EngineError::Other("Yoink runs in the desktop app only".into()));
+        return Err(EngineError::Other("Gimme that! runs in the desktop app only".into()));
     }
     let tools = Tools::find();
     if let Some(m) = tools.missing() {
         return Err(EngineError::Other(m));
     }
-    std::fs::create_dir_all(&folder).map_err(|e| EngineError::Other(format!("Yoink couldn't make the folder {}: {e}", folder.display())))?;
+    std::fs::create_dir_all(&folder).map_err(|e| EngineError::Other(format!("Gimme that! couldn't make the folder {}: {e}", folder.display())))?;
 
     let id = s.next_job_id();
-    let label = format!("Downloading {} link{} with Yoink", urls.len(), if urls.len() == 1 { "" } else { "s" });
+    let label = format!("Downloading {} link{} with Gimme that!", urls.len(), if urls.len() == 1 { "" } else { "s" });
     let job = crate::Job::new(id, label, crate::JobKind::Other);
     job.progress.total.store(urls.len() as u64 * 100, Ordering::Relaxed);
     let links: Arc<Mutex<Vec<Link>>> = Arc::new(Mutex::new(urls.iter().map(|u| Link { url: u.clone(), state: LinkState::Waiting }).collect()));
@@ -674,7 +674,7 @@ pub fn poll(s: &mut Session) {
                 s.error_toast(
                     CMD,
                     format!(
-                        "Yoink: another project was opened, so {} downloaded file(s) were saved in the Yoink folder but not added to this project",
+                        "Gimme that!: another project was opened, so {} downloaded file(s) were saved in the download folder but not added to this project",
                         files.len()
                     ),
                 );
@@ -693,7 +693,7 @@ pub fn poll(s: &mut Session) {
                             j.imported += files.len();
                         }
                     }
-                    Err(e) => s.error_toast(CMD, format!("Yoink: the download worked but the import failed: {e}")),
+                    Err(e) => s.error_toast(CMD, format!("Gimme that!: the download worked but the import failed: {e}")),
                 }
             }
         }

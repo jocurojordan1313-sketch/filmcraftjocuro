@@ -40,7 +40,7 @@ pub enum PanelKind {
     ReferenceMonitor,
     Timecode,
     ProjectNotes,
-    /// Bin Goblin's Yoink: download links into a bin.
+    /// Bin Goblin's "Gimme that!" (Yoink): download links into a bin.
     Yoink,
     /// An extra bin panel opened from the Project panel, numbered by the panel's own counter; it
     /// is not in `ALL`.
@@ -115,7 +115,7 @@ impl PanelKind {
             PanelKind::ReferenceMonitor => "Reference Monitor",
             PanelKind::Timecode => "Timecode",
             PanelKind::ProjectNotes => "Project Notes",
-            PanelKind::Yoink => "Yoink",
+            PanelKind::Yoink => "Gimme that!",
             PanelKind::Bin(_) => "Bin",
         }
     }

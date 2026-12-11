@@ -130,7 +130,10 @@ fn rows(app: &FilmcraftApp) -> Vec<Row> {
     // plain commands whose check state is the command's (`menus::state_of`: open or not).
     for p in PanelKind::ALL {
         let label = menus::panel_menu_label(p);
-        rows.push(Row::new(&["Window"], menus::panel_command_id(p).as_str(), translate(label)).english(label));
+        let row = Row::new(&["Window"], menus::panel_command_id(p).as_str(), translate(label)).english(label);
+        // Bin Goblin: what "Gimme that!" is, on hover (in menus the app draws; the macOS menu bar shows none)
+        let row = if p == PanelKind::Yoink { row.tooltip(tl!("YouTube and social media downloader")) } else { row };
+        rows.push(row);
     }
     // Window ▸ Workspaces: every workspace, then the layout commands the command table gave.
     let workspaces = crate::panels::workspaces::workspace_rows(app);

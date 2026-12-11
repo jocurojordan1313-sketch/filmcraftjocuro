@@ -1,4 +1,4 @@
-//! Yoink panel (Bin Goblin): paste links, pick what to keep, and download them with the yt-dlp
+//! "Gimme that!" panel (Bin Goblin's Yoink): paste links, pick what to keep, and download them with the yt-dlp
 //! installed on this computer into a bin of the project. The panel only fills in
 //! `yoink.download`, so the CLI, MCP and the control channel do the same thing; how each link is
 //! going comes from `yoink.status`'s source, the session's Yoink jobs.
@@ -155,7 +155,7 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
     let browsers =
         [("none", tl!("Don't use cookies")), ("chrome", "Chrome"), ("safari", "Safari"), ("firefox", "Firefox"), ("edge", "Edge"), ("brave", "Brave")]
             .map(|(id, label)| Entry::new(id.to_string(), label.to_owned()));
-    Panel::new(tl!("Yoink"))
+    Panel::new(tl!("Gimme that!"))
         .footer_edge(FooterEdge::Spaced)
         .footer(|ui, _| {
             Row::new().fill_width().show(ui, |ui, _| {
@@ -290,7 +290,7 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
                 Ok(r) => {
                     app.ui.yoink.job = r["job"].as_u64();
                     app.ui.yoink.links.clear();
-                    app.ui.status = tl!("Yoink: downloading…").into();
+                    app.ui.status = tl!("Gimme that!: downloading…").into();
                 }
                 Err(e) => app.ui.status = e.to_string(),
             },
