@@ -183,6 +183,11 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
         })
         .show(ui, |ui, _| {
             Stack::new().gap(Gap::Section).show(ui, |ui, _| {
+                // the name, with what it does on a held hover
+                let heading = ui.scope(|ui| {
+                    Text::new(tl!("Gimme that!")).role(TypeRole::BodyStrong).show(ui);
+                });
+                hover_description(ui, heading.response.rect, tl!("YouTube and social media downloader"));
                 if let Some(m) = &missing {
                     Notice::new(Tone::Warn, m.clone()).layout(NoticeLayout::Inline).automation_key("yoink.tools").show(ui);
                 }
@@ -303,5 +308,73 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
             }
             Action::Reveal(f) => request_open(ui.ctx(), OpenRequest::Reveal(PathBuf::from(f))),
         }
+    }
+}
+
+/// How long the pointer rests on the name before its description shows (seconds).
+pub const DESCRIPTION_DELAY: f64 = 1.0;
+/// How long the description stays before it fades (seconds).
+pub const DESCRIPTION_HOLD: f64 = 5.0;
+/// How long the fade takes (seconds).
+const DESCRIPTION_FADE: f64 = 0.5;
+
+/// The description's opacity `rested` seconds after the pointer came to rest on the name: hidden for
+/// [`DESCRIPTION_DELAY`], shown for [`DESCRIPTION_HOLD`], then faded out; it comes back only on a new hover.
+pub fn description_opacity(rested: f64) -> f32 {
+    let shown = rested - DESCRIPTION_DELAY;
+    if shown < 0.0 {
+        0.0
+    } else if shown < DESCRIPTION_HOLD {
+        1.0
+    } else {
+        (1.0 - (shown - DESCRIPTION_HOLD) / DESCRIPTION_FADE).clamp(0.0, 1.0) as f32
+    }
+}
+
+/// Shows `text` under `rect` once the pointer has rested on it for a second, fading it after five.
+fn hover_description(ui: &egui::Ui, rect: egui::Rect, text: &str) {
+    let id = ui.scope_id().with("yoink.description");
+    let now = ui.input(|i| i.time);
+    if !ui.rect_contains_pointer(rect) {
+        ui.data_mut(|d| d.remove::<f64>(id));
+        return;
+    }
+    let since = ui.data_mut(|d| *d.get_temp_mut_or_insert_with(id, || now));
+    let rested = now - since;
+    let alpha = description_opacity(rested);
+    let end = DESCRIPTION_DELAY + DESCRIPTION_HOLD + DESCRIPTION_FADE;
+    if rested < DESCRIPTION_DELAY {
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(DESCRIPTION_DELAY - rested));
+    } else if rested < end {
+        ui.ctx().request_repaint();
+    }
+    if alpha <= 0.0 {
+        return;
+    }
+    egui::Area::new(id.with("area")).order(egui::Order::Tooltip).fixed_pos(rect.left_bottom() + egui::vec2(0.0, 4.0)).interactable(false).show(
+        ui.ctx(),
+        |ui| {
+            ui.multiply_opacity(alpha);
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                Text::new(text.to_string()).role(TypeRole::Caption).show(ui);
+            });
+        },
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_description_waits_a_second_stays_five_then_fades() {
+        assert_eq!(description_opacity(0.0), 0.0);
+        assert_eq!(description_opacity(0.99), 0.0);
+        assert_eq!(description_opacity(1.0), 1.0);
+        assert_eq!(description_opacity(5.9), 1.0);
+        let mid = description_opacity(6.25);
+        assert!(mid > 0.0 && mid < 1.0, "{mid}");
+        assert_eq!(description_opacity(6.5), 0.0);
+        assert_eq!(description_opacity(60.0), 0.0);
     }
 }
