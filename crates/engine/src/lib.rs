@@ -77,6 +77,7 @@ pub mod transcript_long;
 pub mod transcript_search;
 pub mod trim;
 pub mod voiceover;
+pub mod yoink;
 
 use std::sync::Arc;
 
@@ -642,6 +643,8 @@ pub struct Session {
     pub scene_jobs: Vec<scene_detect::PendingScene>,
     /// Warp Stabilizer analyses still running (the effect's Stabilize button).
     pub stabilizer_jobs: Vec<stabilizer::PendingStabilizer>,
+    /// Yoink downloads: their links' progress, and the files still to import.
+    pub yoink_jobs: Vec<yoink::YoinkJob>,
     /// Reads of files the pool opens anew that land when their job finishes
     /// ([`Session::read_anew`]).
     pub(crate) pending_reads: Vec<media_watch::PendingReads>,
@@ -801,6 +804,7 @@ impl Session {
             mask_jobs: Vec::new(),
             scene_jobs: Vec::new(),
             stabilizer_jobs: Vec::new(),
+            yoink_jobs: Vec::new(),
             pending_reads: Vec::new(),
             presets: Default::default(),
             caption_style_presets: Default::default(),
@@ -907,6 +911,7 @@ impl Session {
         masks::poll(self);
         scene_detect::poll(self);
         stabilizer::poll(self);
+        yoink::poll(self);
         self.poll_reads();
         export_tools::pump_queue(self, false);
         panels::log_jobs(self);
