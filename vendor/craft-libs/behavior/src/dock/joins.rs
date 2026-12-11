@@ -181,6 +181,7 @@ impl<P> Layout<P> {
                     && frame.rect.width() - width > 1.0
                 {
                     frame.rect.max.x -= width;
+                    widen_native(frame, -width);
                 }
             }
             (None, None) => {}
@@ -224,8 +225,19 @@ impl<P> Layout<P> {
         }
         if let Some(window) = self.floating.get_mut(first) {
             window.rect.max.x += width;
+            widen_native(window, width);
         }
         self.sync_joins();
         Ok(())
+    }
+}
+
+/// Widens the OS window record of `window` by `by` points (narrows it for a negative `by`), so an open OS window
+/// takes the frame's new width: an open OS window shows at its record's size.
+fn widen_native<P>(window: &mut Floating<P>, by: f32) {
+    if let Some(native) = window.native.as_mut()
+        && by.is_finite()
+    {
+        native.normal.size[0] = (native.normal.size[0] + by).max(1.0);
     }
 }

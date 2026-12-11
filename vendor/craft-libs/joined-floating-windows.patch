@@ -181,10 +181,10 @@ index cd6428633..524872f64 100644
              return self.insert_moving(Moving::panel(entry.panel, source), Target::At { anchor: anchor.clone(), placement }, canvas);
 diff --git a/crates/behavior/src/dock/joins.rs b/crates/behavior/src/dock/joins.rs
 new file mode 100644
-index 000000000..155721ab3
+index 000000000..0eab4a0f6
 --- /dev/null
 +++ b/crates/behavior/src/dock/joins.rs
-@@ -0,0 +1,231 @@
+@@ -0,0 +1,243 @@
 +//! Floating windows joined side by side into one frame ([`Floating::joined`]).
 +//!
 +//! A window with no link has a frame of its own. Windows can join it, each after the one it names, so a frame shows
@@ -368,6 +368,7 @@ index 000000000..155721ab3
 +                    && frame.rect.width() - width > 1.0
 +                {
 +                    frame.rect.max.x -= width;
++                    widen_native(frame, -width);
 +                }
 +            }
 +            (None, None) => {}
@@ -411,9 +412,20 @@ index 000000000..155721ab3
 +        }
 +        if let Some(window) = self.floating.get_mut(first) {
 +            window.rect.max.x += width;
++            widen_native(window, width);
 +        }
 +        self.sync_joins();
 +        Ok(())
++    }
++}
++
++/// Widens the OS window record of `window` by `by` points (narrows it for a negative `by`), so an open OS window
++/// takes the frame's new width: an open OS window shows at its record's size.
++fn widen_native<P>(window: &mut Floating<P>, by: f32) {
++    if let Some(native) = window.native.as_mut()
++        && by.is_finite()
++    {
++        native.normal.size[0] = (native.normal.size[0] + by).max(1.0);
 +    }
 +}
 diff --git a/crates/behavior/src/dock/layout.rs b/crates/behavior/src/dock/layout.rs
