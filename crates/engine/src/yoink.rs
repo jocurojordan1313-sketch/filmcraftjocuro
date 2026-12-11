@@ -328,6 +328,9 @@ pub fn explain(tail: &[String]) -> String {
     if has(&["unsupported url"]) {
         return "yt-dlp doesn't support that link.".into();
     }
+    if has(&["http error 404", "http error 410"]) {
+        return "That page wasn't found (404). Check the link, or open it in your browser to see if it still exists.".into();
+    }
     if has(&["http error 403", "http error 429"]) {
         return "The site blocked the download. Update yt-dlp (brew upgrade yt-dlp) or use your browser's cookies.".into();
     }
@@ -419,7 +422,7 @@ fn download(s: &mut Session, p: &Value) -> Result<Value> {
     std::fs::create_dir_all(&folder).map_err(|e| EngineError::Other(format!("Yoink couldn't make the folder {}: {e}", folder.display())))?;
 
     let id = s.next_job_id();
-    let label = format!("Yoink ({} link{})", urls.len(), if urls.len() == 1 { "" } else { "s" });
+    let label = format!("Downloading {} link{} with Yoink", urls.len(), if urls.len() == 1 { "" } else { "s" });
     let job = crate::Job::new(id, label, crate::JobKind::Other);
     job.progress.total.store(urls.len() as u64 * 100, Ordering::Relaxed);
     let links: Arc<Mutex<Vec<Link>>> = Arc::new(Mutex::new(urls.iter().map(|u| Link { url: u.clone(), state: LinkState::Waiting }).collect()));
@@ -668,7 +671,13 @@ pub fn poll(s: &mut Session) {
         let finished = s.jobs.iter().find(|x| x.id == job).is_none_or(|x| x.progress.finished.load(Ordering::Relaxed));
         if !files.is_empty() {
             if epoch != s.document_epoch {
-                s.error_toast(CMD, format!("Yoink: another project was opened; {} file(s) were saved but not imported", files.len()));
+                s.error_toast(
+                    CMD,
+                    format!(
+                        "Yoink: another project was opened, so {} downloaded file(s) were saved in the Yoink folder but not added to this project",
+                        files.len()
+                    ),
+                );
             } else {
                 let bin = if bin_name.is_empty() { Ok(None) } else { bin_named(s, &bin_name).map(Some) };
                 let mut q = json!({"paths": files, "imageSequence": false});

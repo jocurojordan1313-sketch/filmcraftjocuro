@@ -53,7 +53,7 @@ pub struct YoinkDraft {
     /// The folder downloads are saved in; empty: `~/Movies/Yoink Downloads`.
     pub folder: String,
     pub more_open: bool,
-    /// The job the panel last started.
+    /// The job the panel last started (the panel shows the latest Yoink job, whoever started it).
     pub job: Option<u64>,
 }
 
@@ -131,7 +131,9 @@ enum Action {
 /// Shows the Yoink panel.
 pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
     let missing = yoink::Tools::find().missing();
-    let view = app.ui.yoink.job.and_then(|id| job_view(app, id));
+    // the latest download, whether the panel, the CLI or an agent started it
+    let shown = app.session.yoink_jobs.last().map(|j| j.job);
+    let view = shown.and_then(|id| job_view(app, id));
     let running = view.as_ref().is_some_and(|v| v.running);
     if running {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
@@ -190,6 +192,38 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
                     .placeholder(tl!("Paste links here, one per line"))
                     .automation_key("yoink.links")
                     .show(ui);
+                if let Some(v) = &view {
+                    for (n, l) in v.links.iter().enumerate() {
+                        Stack::new().fill_width().automation_key(format!("yoink.link.{n}")).show(ui, |ui, _| {
+                            Text::new(l.url.clone()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+                            match &l.state {
+                                LinkState::Waiting => {
+                                    Text::new(tl!("Waiting…")).show(ui);
+                                }
+                                LinkState::Working { percent, status } => {
+                                    Progress::new(percent.map_or(0.0, |p| (p / 100.0) as f32)).show(ui);
+                                    Text::new(status.clone()).role(TypeRole::Caption).show(ui);
+                                }
+                                LinkState::Done { files } => {
+                                    let text = match files.len() {
+                                        1 => tl!("Downloaded").to_string(),
+                                        n => tlf!("Downloaded {n} files", n),
+                                    };
+                                    Notice::new(Tone::Good, text).layout(NoticeLayout::Inline).show(ui);
+                                }
+                                LinkState::Failed { error } => {
+                                    Notice::new(Tone::Bad, error.clone()).layout(NoticeLayout::Inline).show(ui);
+                                }
+                            }
+                        });
+                    }
+                    if let Some(f) = &v.first_file
+                        && !v.running
+                        && Button::new(tl!("Show in Finder")).automation_key("yoink.reveal").show(ui).clicked()
+                    {
+                        actions.push(Action::Reveal(f.clone()));
+                    }
+                }
                 Field::new(tl!("Download")).layout(FieldLayout::Above).show(ui, |ui, _| {
                     Select::new(tl!("Download"), Bind::bound(&mut d.mode), &modes).sizing(Sizing::FillWidth).automation_key("yoink.mode").show(ui);
                 });
@@ -210,17 +244,19 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
                 }
                 Section::new(tl!("More options")).quiet_header().open(Bind::bound(&mut d.more_open)).automation_key("yoink.more").show(ui, |ui, _| {
                     Stack::new().fill_width().gap(Gap::Section).show(ui, |ui, _| {
-                        Row::new().fill_width().show(ui, |ui, _| {
-                            TextField::new(tl!("Start at"), Bind::bound(&mut d.trim_start))
-                                .placeholder(tl!("Start, e.g. 1:05"))
-                                .sizing(Sizing::FillWidth)
-                                .automation_key("yoink.trimStart")
-                                .show(ui);
-                            TextField::new(tl!("End at"), Bind::bound(&mut d.trim_end))
-                                .placeholder(tl!("End, e.g. 2:30"))
-                                .sizing(Sizing::FillWidth)
-                                .automation_key("yoink.trimEnd")
-                                .show(ui);
+                        Field::new(tl!("Only part of it (start and end)")).layout(FieldLayout::Above).show(ui, |ui, _| {
+                            Row::new().fill_width().show(ui, |ui, _| {
+                                TextField::new(tl!("Start at"), Bind::bound(&mut d.trim_start))
+                                    .placeholder(tl!("Start, e.g. 1:05"))
+                                    .sizing(Sizing::FillWidth)
+                                    .automation_key("yoink.trimStart")
+                                    .show(ui);
+                                TextField::new(tl!("End at"), Bind::bound(&mut d.trim_end))
+                                    .placeholder(tl!("End, e.g. 2:30"))
+                                    .sizing(Sizing::FillWidth)
+                                    .automation_key("yoink.trimEnd")
+                                    .show(ui);
+                            });
                         });
                         Field::new(tl!("Use cookies from")).layout(FieldLayout::Above).show(ui, |ui, _| {
                             Select::new(tl!("Use cookies from"), Bind::bound(&mut d.cookies), &browsers)
@@ -241,38 +277,6 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
                         });
                     });
                 });
-                if let Some(v) = &view {
-                    for (n, l) in v.links.iter().enumerate() {
-                        Stack::new().fill_width().automation_key(format!("yoink.link.{n}")).show(ui, |ui, _| {
-                            Text::new(l.url.clone()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
-                            match &l.state {
-                                LinkState::Waiting => {
-                                    Text::new(tl!("Waiting…")).show(ui);
-                                }
-                                LinkState::Working { percent, status } => {
-                                    Progress::new(percent.map_or(0.0, |p| (p / 100.0) as f32)).show(ui);
-                                    Text::new(status.clone()).role(TypeRole::Caption).show(ui);
-                                }
-                                LinkState::Done { files } => {
-                                    let text = match files.len() {
-                                        1 => tl!("Done: added to the bin").to_string(),
-                                        n => tlf!("Done: {n} files added to the bin", n),
-                                    };
-                                    Notice::new(Tone::Good, text).layout(NoticeLayout::Inline).show(ui);
-                                }
-                                LinkState::Failed { error } => {
-                                    Notice::new(Tone::Bad, error.clone()).layout(NoticeLayout::Inline).show(ui);
-                                }
-                            }
-                        });
-                    }
-                    if let Some(f) = &v.first_file
-                        && !v.running
-                        && Button::new(tl!("Show in Finder")).automation_key("yoink.reveal").show(ui).clicked()
-                    {
-                        actions.push(Action::Reveal(f.clone()));
-                    }
-                }
             });
         });
     match footer.get() {
@@ -291,7 +295,7 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
                 Err(e) => app.ui.status = e.to_string(),
             },
             Action::Cancel => {
-                if let Some(job) = app.ui.yoink.job
+                if let Some(job) = shown
                     && let Err(e) = app.session.execute("jobs.cancel", json!({"job": job}))
                 {
                     app.ui.status = e.to_string();

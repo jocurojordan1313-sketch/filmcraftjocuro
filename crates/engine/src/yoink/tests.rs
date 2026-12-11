@@ -61,6 +61,7 @@ fn errors_are_explained_in_plain_words() {
     assert!(t("WARNING: No supported JavaScript runtime could be found").contains("deno"));
     assert!(t("ERROR: Unsupported URL: https://e.com").contains("doesn't support"));
     assert!(t("ERROR: unable to download video data: HTTP Error 403: Forbidden").contains("Update yt-dlp"));
+    assert!(t("ERROR: [generic] x: Unable to download webpage: HTTP Error 404: Not Found").contains("wasn't found"));
     assert!(t("ERROR: [Errno 8] nodename nor servname provided").contains("internet"));
     assert_eq!(explain(&["something".into(), "ERROR: odd".into(), "after".into()]), "ERROR: odd");
     assert_eq!(explain(&[]), "yt-dlp failed.");
