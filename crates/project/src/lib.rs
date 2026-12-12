@@ -26,6 +26,7 @@ pub mod mixer;
 pub mod multicam;
 pub mod narration;
 pub mod script;
+pub mod social;
 pub mod transcript;
 pub mod vtransition;
 
@@ -135,6 +136,11 @@ pub struct Project {
     /// that don't know it ignore it, which costs only the fallback.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub saved_media_paths: BTreeMap<ItemId, SavedMediaPaths>,
+    /// Faces found in media items (Clip ▸ Video Options ▸ Follow Face), keyed by the media item;
+    /// sample times are media time. Kept so a clip's framing can follow again when the
+    /// sequence's Social Safe Zones change, without looking at the pictures again.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub face_tracks: BTreeMap<ItemId, FaceTrack>,
 }
 
 /// The absolute paths a project file keeps beside a media item's relative ones
@@ -173,6 +179,7 @@ impl Project {
             search_bins: Vec::new(),
             source_graphics: BTreeMap::new(),
             narrations: BTreeMap::new(),
+            face_tracks: BTreeMap::new(),
             notes: String::new(),
             saved_media_paths: BTreeMap::new(),
         }
@@ -413,6 +420,7 @@ impl Project {
             multicam: None,
             merged: None,
             split: SplitMarks::default(),
+            safe_area: None,
         };
         for i in 0..v {
             let id = TrackId(self.alloc_id());

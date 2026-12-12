@@ -176,6 +176,10 @@ pub struct Sequence {
     /// Split In/Out points (Markers ▸ Mark Split): per-channel overrides of `mark_in`/`mark_out`.
     #[serde(default, skip_serializing_if = "SplitMarks::is_empty")]
     pub split: SplitMarks,
+    /// The short-video app this sequence is made for (Social Safe Zones): followed faces are
+    /// framed inside the area its interface leaves clear, and the Program monitor shades the rest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safe_area: Option<crate::social::SocialPlatform>,
 }
 
 /// Where the span an Out mark closes ends. An Out mark is the start of the last frame the span

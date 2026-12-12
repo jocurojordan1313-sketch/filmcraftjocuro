@@ -5,6 +5,7 @@
 //! |---|---|
 //! | `multicam.trackFaces` | find the main face of each camera of a multi-camera source over its whole length; its clips then follow the face whenever they are reframed (every switch, `multicam.reframe`) |
 //! | `clip.followFace` | find the main face of ordinary clips and keyframe their Motion so the face stays framed in the sequence (a 9:16 sequence from widescreen footage, for example) |
+//! | `sequence.setSafeArea` | set the short-video app a sequence is made for (`platform`: `tiktok`, `reels`, `shorts` or `off`): followed faces are framed again inside the area its interface leaves clear, and the Program monitor shades the rest |
 //!
 //! Both analyse in a background job (`jobs.list` shows it, `jobs.cancel` stops it; `wait: true`
 //! runs it before answering), at `rate` pictures a second (4 by default). The detector is
@@ -15,6 +16,7 @@
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
+use filmcraft_project::social::SocialPlatform;
 use filmcraft_project::{ClipId, FaceTrack, ItemId, MediaRef, Sequence, TrackItem};
 use filmcraft_time::Tick;
 use serde_json::{Value, json};
@@ -41,6 +43,7 @@ pub fn commands() -> Vec<CommandSpec> {
             r#"{"clips":[id]?,"zoom":1..10=1,"rate":0.5..15=4,"deadZone":0..0.3?,"smoothing":0..5?,"wait":bool=false}"#,
             follow_face,
         ),
+        spec("sequence.setSafeArea", "Frame for Social App", &[], r#"{"platform":"tiktok|reels|shorts|off","sequence":id?}"#, set_safe_area),
     ]
 }
 
@@ -449,9 +452,11 @@ fn apply_clips(s: &mut Session, seq_id: ItemId, tracks: Vec<(ClipId, FaceTrack)>
     let project = s.project.clone();
     let mut report = Vec::new();
     s.edit("Follow Face", |pr, _| {
+        let mut saved = Vec::new();
         let seq = pr.sequence_mut(seq_id).ok_or(EngineError::NoSequence)?;
         let frame = (seq.settings.width as f64, seq.settings.height as f64);
         let seq_par = filmcraft_project::sane_par(seq.settings.par);
+        let safe = seq.safe_area;
         for (id, track) in &tracks {
             let path = camera_path(track);
             let found = track.samples.iter().filter(|s| s[3] > 0.0).count();
@@ -459,12 +464,100 @@ fn apply_clips(s: &mut Session, seq_id: ItemId, tracks: Vec<(ClipId, FaceTrack)>
             let Some(src) = filmcraft_render::source_size(&project, it.item) else { continue };
             let src_par = filmcraft_render::source_par(&project, it.item).map_or(seq_par, filmcraft_project::sane_par);
             let par = filmcraft_project::par_ratio(src_par) / filmcraft_project::par_ratio(seq_par);
-            let keys = crate::vertical::follow(it, (src.0 as f64, src.1 as f64), frame, par, zoom, &path);
+            let keys = crate::vertical::follow(it, (src.0 as f64, src.1 as f64), frame, par, zoom, &path, safe);
+            let (item, span) = (it.item, clip_span(it));
+            saved.push((item, span, track.clone()));
             report.push(json!({"clip": id.0, "keyframes": keys, "picturesWithFace": found, "pictures": track.samples.len()}));
+        }
+        // keep what was found, so the framing can follow again (Social Safe Zones) without
+        // looking at the pictures again
+        for (item, span, track) in saved {
+            merge_track(pr.face_tracks.entry(item).or_default(), span, track);
         }
         Ok(())
     })?;
     Ok(json!({"followed": report}))
+}
+
+/// The media time a clip shows, in seconds (start, end).
+fn clip_span(it: &TrackItem) -> (f64, f64) {
+    let (a, b) = (it.source_time_at(it.start).seconds(), it.source_time_at(it.start + it.duration).seconds());
+    (a.min(b), a.max(b))
+}
+
+/// Put `new` (samples over `span`, media seconds) into a media item's saved track: samples it
+/// covers are replaced, the rest are kept.
+fn merge_track(saved: &mut FaceTrack, span: (f64, f64), new: FaceTrack) {
+    let (a, b) = (new.samples.first().map_or(span.0, |s| f64::from(s[0]).min(span.0)), new.samples.last().map_or(span.1, |s| f64::from(s[0]).max(span.1)));
+    saved.samples.retain(|s| f64::from(s[0]) < a || f64::from(s[0]) > b);
+    saved.samples.extend(new.samples);
+    saved.samples.sort_by(|x, y| x[0].total_cmp(&y[0]));
+    saved.dead_zone = new.dead_zone;
+    saved.smoothing = new.smoothing;
+}
+
+// ---------------------------------------------------------------- sequence.setSafeArea
+
+fn set_safe_area(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "sequence.setSafeArea";
+    let seq_id = match item_p(p, "sequence") {
+        Some(id) => id,
+        None => s.state.active_sequence.ok_or(EngineError::NoSequence)?,
+    };
+    if s.project.sequence(seq_id).is_none() {
+        return Err(bad(cmd, "no such sequence"));
+    }
+    let platform = match p.get("platform").and_then(Value::as_str) {
+        None | Some("off") => None,
+        Some(id) => Some(SocialPlatform::from_id(id).ok_or_else(|| bad(cmd, format!("unknown platform `{id}` (tiktok, reels, shorts, off)")))?),
+    };
+    let mut framed = 0;
+    let mut followed = 0;
+    s.edit("Social Safe Zones", |pr, _| {
+        let tracks = pr.face_tracks.clone();
+        let snapshot = pr.clone();
+        let seq = pr.sequence_mut(seq_id).ok_or(EngineError::NoSequence)?;
+        seq.safe_area = platform;
+        framed = crate::vertical::reframe(&snapshot, seq, None, false).framed;
+        followed = refollow(&snapshot, seq, &tracks);
+        Ok(())
+    })?;
+    Ok(json!({"sequence": seq_id.0, "platform": platform.map(SocialPlatform::id), "reframedClips": framed, "followedClips": followed}))
+}
+
+/// Frame the followed ordinary clips of `seq` again (their Position is keyframed and their media
+/// has a saved face track) for the sequence's Social Safe Zones, keeping each clip's zoom. How
+/// many it framed.
+fn refollow(project: &filmcraft_project::Project, seq: &mut Sequence, tracks: &std::collections::BTreeMap<ItemId, FaceTrack>) -> usize {
+    let frame = (seq.settings.width as f64, seq.settings.height as f64);
+    let seq_par = filmcraft_project::sane_par(seq.settings.par);
+    let safe = seq.safe_area;
+    let mut n = 0;
+    for tr in seq.video_tracks.iter_mut().filter(|t| !t.locked) {
+        for it in tr.items.iter_mut().filter(|i| !i.multicam.is_some_and(|m| m.enabled)) {
+            let Some(track) = tracks.get(&it.item).filter(|t| t.found_any()) else { continue };
+            let pos = it.effect("motion").and_then(|m| m.param("position"));
+            if !pos.is_some_and(filmcraft_project::Param::is_animated) {
+                continue;
+            }
+            let Some(src) = filmcraft_render::source_size(project, it.item) else { continue };
+            let src = (src.0 as f64, src.1 as f64);
+            let src_par = filmcraft_render::source_par(project, it.item).map_or(seq_par, filmcraft_project::sane_par);
+            let par = filmcraft_project::par_ratio(src_par) / filmcraft_project::par_ratio(seq_par);
+            // the zoom the clip has now: its Scale over the scale that just fills the frame
+            let fill = (frame.0 / (src.0 * par)).max(frame.1 / src.1);
+            let scale = it.effect("motion").and_then(|m| m.param("scale")).map(|p| p.value_at(Tick(0)));
+            let zoom = match scale {
+                Some(filmcraft_project::ParamValue::Float(v)) if fill > 0.0 => (v / 100.0 / fill).clamp(1.0, filmcraft_project::Framing::MAX_ZOOM),
+                _ => 1.0,
+            };
+            let path = camera_path(track);
+            if crate::vertical::follow(it, src, frame, par, zoom, &path, safe) > 0 {
+                n += 1;
+            }
+        }
+    }
+    n
 }
 
 // ---------------------------------------------------------------- poll

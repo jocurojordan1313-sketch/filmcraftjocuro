@@ -494,6 +494,7 @@ impl RecordWriter {
             transcripts: only(&project.transcripts, ids),
             source_graphics: only(&project.source_graphics, ids),
             narrations: only(&project.narrations, ids),
+            face_tracks: only(&project.face_tracks, ids),
             ..Project::new(&project.name)
         };
         let mut manifest = Manifest {
@@ -671,6 +672,7 @@ pub(super) fn metadata(project: &Project, saved_media_paths: BTreeMap<ItemId, Sa
         narrations,
         notes,
         saved_media_paths: _,
+        face_tracks,
     } = project;
     Project {
         name: name.clone(),
@@ -687,6 +689,7 @@ pub(super) fn metadata(project: &Project, saved_media_paths: BTreeMap<ItemId, Sa
         narrations: narrations.clone(),
         notes: notes.clone(),
         saved_media_paths,
+        face_tracks: face_tracks.clone(),
     }
 }
 
