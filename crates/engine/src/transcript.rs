@@ -693,6 +693,88 @@ struct CompletedParts {
     stores: Vec<crate::transcript_long::Store>,
 }
 
+/// Whisper's word times run over the silence after a word; a transcript brought in with its own
+/// times (a fixed or imported one) keeps them.
+fn stretches_words(rec: &dyn Transcriber) -> bool {
+    rec.id().starts_with("whisper")
+}
+
+/// Bin Goblin: snap each word to where the voice is. Recognisers often stretch a word over the
+/// silence after it ("Okay" lasting five seconds), which hides pauses from Remove Pauses and
+/// makes captions linger. `audio` is the mono 16 kHz audio the words' times are relative to.
+/// A word is narrowed to its loud 10 ms windows, with 40 ms kept on each side; a word with no
+/// loud window (a whisper, or audio that is all quiet) keeps its times.
+pub fn tighten_words(t: &mut Transcript, audio: &[f32]) {
+    const WIN: usize = 160;
+    if audio.len() < WIN * 10 || t.words.is_empty() {
+        return;
+    }
+    let db: Vec<f32> = audio
+        .chunks(WIN)
+        .map(|c| {
+            let rms = (c.iter().map(|x| x * x).sum::<f32>() / c.len() as f32).sqrt();
+            20.0 * rms.max(1e-9).log10()
+        })
+        .collect();
+    let mut sorted = db.clone();
+    sorted.sort_by(f32::total_cmp);
+    let floor = sorted[sorted.len() / 10];
+    let loud = sorted[sorted.len() * 95 / 100];
+    if loud - floor < 10.0 || loud < -70.0 {
+        return;
+    }
+    // halfway between the room and the voice, as Auto-Switch hears talking
+    let threshold = floor + 0.5 * (loud - floor);
+    let tick_per_win = TICKS_PER_SECOND / i64::from(asr::SAMPLE_RATE) * WIN as i64;
+    let pad = Tick::from_seconds_f64(0.04);
+    let min_len = Tick::from_seconds_f64(0.08);
+    // loud stretches less than 0.25 s apart are one burst of voice
+    const JOIN: usize = 25;
+    for w in &mut t.words {
+        if w.end <= w.start {
+            continue;
+        }
+        let first = usize::try_from(w.start.0 / tick_per_win).unwrap_or(0).min(db.len());
+        let last = usize::try_from((w.end.0 + tick_per_win - 1) / tick_per_win).unwrap_or(0).min(db.len());
+        // the word is its strongest burst: a click or a breath at the far end of a stretched word
+        // doesn't keep the silence before it
+        // within a word the voice stays within about 18 dB of its peak; quieter is the room
+        let peak = db[first..last].iter().copied().fold(f32::MIN, f32::max);
+        let threshold = threshold.max(peak - 18.0);
+        let mut best: Option<(usize, usize, f32)> = None;
+        let mut run: Option<(usize, usize, f32)> = None;
+        for i in first..last {
+            if db[i] < threshold {
+                continue;
+            }
+            let e = db[i] - threshold;
+            run = match run {
+                Some((a, b, sum)) if i - b <= JOIN => Some((a, i, sum + e)),
+                other => {
+                    if let Some(r) = other
+                        && best.is_none_or(|b| r.2 > b.2)
+                    {
+                        best = Some(r);
+                    }
+                    Some((i, i, e))
+                }
+            };
+        }
+        if let Some(r) = run
+            && best.is_none_or(|b| r.2 > b.2)
+        {
+            best = Some(r);
+        }
+        let Some((a, b, _)) = best else { continue };
+        let start = (Tick(a as i64 * tick_per_win) - pad).max(w.start);
+        let end = (Tick((b as i64 + 1) * tick_per_win) + pad).min(w.end);
+        if end - start >= min_len {
+            w.start = start;
+            w.end = end;
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn transcribe_in_parts(
     source: &AudioSource,
@@ -733,8 +815,11 @@ fn transcribe_in_parts(
         }
         let done_before = start as f32 / total.max(1) as f32;
         let share = span as f32 / total.max(1) as f32;
-        let transcript =
+        let mut transcript =
             from_asr(transcriber.transcribe(piece, &options, &mut |f, _| progress(done_before + f.clamp(0.0, 1.0) * share)).map_err(PartsError::Speech)?);
+        if stretches_words(transcriber) {
+            tighten_words(&mut transcript, piece);
+        }
         if language.is_empty() {
             language = transcript.language.clone();
         }
@@ -908,7 +993,11 @@ fn run_work(w: Work, mut fin: Finished, progress: &mut dyn FnMut(usize, f32) -> 
                         }
                     };
                     let heard = rec.transcribe(&audio, &opts, &mut |f, _| each(f));
-                    (from_asr(heard.map_err(|e| cancel_or(e, &mut each))?), offset)
+                    let mut heard = from_asr(heard.map_err(|e| cancel_or(e, &mut each))?);
+                    if stretches_words(rec.as_ref()) {
+                        tighten_words(&mut heard, &audio);
+                    }
+                    (heard, offset)
                 }
             };
             tr.normalize();

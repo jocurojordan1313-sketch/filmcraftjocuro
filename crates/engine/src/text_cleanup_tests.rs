@@ -273,3 +273,27 @@ fn a_stretched_out_word_is_shortened_from_its_middle() {
     assert!((cut - 0.5).abs() < 0.1, "1.5 s became about 1 s: cut {cut}");
     assert_eq!(words(&mut s).len(), 9, "the word stays");
 }
+
+#[test]
+fn words_are_snapped_to_the_voice_not_the_silence_after_them() {
+    // 16 kHz: room hum, a 0.4 s burst of voice at 1.0 s, a click at 3.9 s, room hum to 5 s
+    let rate = 16_000usize;
+    let mut audio: Vec<f32> = (0..rate * 5).map(|i| ((i as f32 * 0.37).sin()) * 0.002).collect();
+    for (i, x) in audio.iter_mut().enumerate().skip(rate).take(rate * 4 / 10) {
+        *x = (i as f32 * 0.2).sin() * 0.3;
+    }
+    for x in audio.iter_mut().skip(rate * 39 / 10).take(rate / 50) {
+        *x = 0.2;
+    }
+    let sec = Tick::from_seconds_f64;
+    // the recogniser says the word runs from 0.9 s to 4.0 s
+    let mut t = Transcript { language: "en".into(), words: vec![Word::new("Okay,", sec(0.9), sec(4.0))], ..Default::default() };
+    crate::transcript::tighten_words(&mut t, &audio);
+    let (a, b) = (t.words[0].start.0 as f64 / sec(1.0).0 as f64, t.words[0].end.0 as f64 / sec(1.0).0 as f64);
+    assert!((0.9..1.0).contains(&a), "starts where the voice does: {a}");
+    assert!((1.4..1.5).contains(&b), "ends where the voice does, not at the click: {b}");
+    // all quiet: left as it was
+    let mut q = Transcript { words: vec![Word::new("hm", sec(0.9), sec(4.0))], ..Default::default() };
+    crate::transcript::tighten_words(&mut q, &vec![0.001; rate * 5]);
+    assert_eq!(q.words[0].end, sec(4.0));
+}
