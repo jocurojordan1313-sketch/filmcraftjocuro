@@ -787,6 +787,22 @@ pub(crate) fn base_layer(
     })
 }
 
+/// A clip's own picture at timeline `t` for analysis (face tracking): decoded and colour managed,
+/// before effects and Motion, at `want` of its source size. `None` for clips without a picture.
+pub fn clip_picture(project: &Project, seq: &Sequence, item: &TrackItem, t: Tick, sources: &dyn SourceProvider, want: f32) -> Option<Image> {
+    let opts = RenderOptions { effects: false, ..RenderOptions::default() };
+    base_layer(project, seq, item, t, opts, sources, want.clamp(1.0 / 64.0, 1.0))
+}
+
+/// One camera (`angle`) of a multi-camera source sequence alone, at the source's time `t`, at
+/// `want` of the sequence's size: what that camera shows, for analysis (face tracking). `None` for
+/// an audio-only angle.
+pub fn camera_picture(project: &Project, source: &Sequence, angle: u32, t: Tick, sources: &dyn SourceProvider, want: f32) -> Option<Image> {
+    let ti = source.angle_video_track_index(angle as usize)?;
+    let opts = RenderOptions { scale: want.clamp(1.0 / 64.0, 1.0), effects: false, depth: 1, captions: false, working_output: false };
+    Some(render_seq_tracks(project, source, t, opts, sources, Some(ti)))
+}
+
 /// The layer of one clip at timeline `t` with its effects applied, on a canvas the size of the
 /// sequence output (transparent elsewhere), before opacity and blending. Used by Apply Match.
 pub fn render_clip(

@@ -529,7 +529,15 @@ fn reassigned_sequence_ids_are_all_new_and_its_references_follow_them() {
     q.markers.push(seq_marker);
     let (v1, a1) = (q.video_tracks[0].id, q.audio_tracks[0].id);
     q.multicam = Some(MulticamSource {
-        cameras: vec![Camera { name: "Camera 1".into(), video_track: Some(v1), audio_tracks: vec![a1], enabled: true, source: Some(clip), framing: None }],
+        cameras: vec![Camera {
+            name: "Camera 1".into(),
+            video_track: Some(v1),
+            audio_tracks: vec![a1],
+            enabled: true,
+            source: Some(clip),
+            framing: None,
+            faces: None,
+        }],
         audio: MulticamAudio::default(),
         sync: String::new(),
     });

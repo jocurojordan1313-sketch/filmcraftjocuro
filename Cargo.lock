@@ -3926,6 +3926,7 @@ dependencies = [
  "filmcraft-dng",
  "filmcraft-edit",
  "filmcraft-export",
+ "filmcraft-faces",
  "filmcraft-format",
  "filmcraft-frame",
  "filmcraft-geom",
@@ -3983,6 +3984,14 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "web-time",
+]
+
+[[package]]
+name = "filmcraft-faces"
+version = "0.21.1"
+dependencies = [
+ "rayon",
+ "serde",
 ]
 
 [[package]]

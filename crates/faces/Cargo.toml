@@ -1,0 +1,14 @@
+[package]
+name = "filmcraft-faces"
+description = "On-device face detection (UltraFace RFB-320, pure Rust inference) and smoothed face tracks for reframing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rayon = { workspace = true }
+serde = { workspace = true }

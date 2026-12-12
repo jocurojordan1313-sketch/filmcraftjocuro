@@ -12,6 +12,9 @@ Third-party material
 This product bundles third-party material under its own licenses, listed below. The per-file
 list (author, source, license) is in ATTRIBUTION.md.
 
+UltraFace RFB-320 face detector weights (crates/faces/model/ultraface-rfb.bgfd), converted from
+Linzaer/Ultra-Light-Fast-Generic-Face-Detector-1MB — MIT, Copyright (c) 2019 linzai. See
+crates/faces/model/ULTRAFACE-LICENSE.
 Inter font (assets/fonts/Inter-*.ttf) — OFL-1.1. See assets/fonts/OFL-Inter.txt.
 Noto Serif font (assets/fonts/NotoSerif-Regular.ttf) — OFL-1.1. See assets/fonts/OFL-NotoSerif.txt.
 JetBrains Mono font (assets/fonts/JetBrainsMono-Regular.ttf) — OFL-1.1. See assets/fonts/OFL-JetBrainsMono.txt.
