@@ -34,6 +34,7 @@ pub mod media_browser;
 pub mod media_pool;
 
 use media_pool::OfflineChange;
+pub mod autoswitch;
 #[cfg(not(target_arch = "wasm32"))]
 mod media_queue;
 pub mod media_watch;
@@ -1707,6 +1708,8 @@ mod audio_effects_tests;
 mod audio_placement_tests;
 #[cfg(test)]
 mod autosave_tests;
+#[cfg(test)]
+mod autoswitch_tests;
 #[cfg(test)]
 mod avi_import_tests;
 #[cfg(test)]
