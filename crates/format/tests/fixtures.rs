@@ -465,16 +465,30 @@ fn next_id_is_raised_past_every_id_in_the_file() {
         (
             "camera's source",
             Box::new(move |p| {
-                let camera =
-                    Camera { name: "Cam 1".into(), video_track: None, audio_tracks: Vec::new(), enabled: true, source: Some(ItemId(BIG)), framing: None };
+                let camera = Camera {
+                    name: "Cam 1".into(),
+                    video_track: None,
+                    audio_tracks: Vec::new(),
+                    enabled: true,
+                    source: Some(ItemId(BIG)),
+                    framing: None,
+                    faces: None,
+                };
                 p.sequence_mut(seq).unwrap().multicam = Some(MulticamSource { cameras: vec![camera], ..Default::default() });
             }),
         ),
         (
             "camera's track",
             Box::new(move |p| {
-                let camera =
-                    Camera { name: "Cam 1".into(), video_track: Some(TrackId(BIG)), audio_tracks: Vec::new(), enabled: true, source: None, framing: None };
+                let camera = Camera {
+                    name: "Cam 1".into(),
+                    video_track: Some(TrackId(BIG)),
+                    audio_tracks: Vec::new(),
+                    enabled: true,
+                    source: None,
+                    framing: None,
+                    faces: None,
+                };
                 p.sequence_mut(seq).unwrap().multicam = Some(MulticamSource { cameras: vec![camera], ..Default::default() });
             }),
         ),

@@ -44,7 +44,7 @@ pub use graphic_design::{CharStyle, GraphicMeta, LayerExtra, Pin, PinTarget, Rol
 pub use keyframe::{Interpolation, Keyframe, Param, ParamValue};
 pub use mask::{Mask, MaskMode, MaskPath, MaskVertex, TrackMethod};
 pub use mixer::{AutomationMode, InputMap, MixerStrip, TrackSend};
-pub use multicam::{Camera, FrameSlot, Framing, MergedClip, MulticamAudio, MulticamSel, MulticamSource};
+pub use multicam::{Camera, FaceTrack, FrameSlot, Framing, MergedClip, MulticamAudio, MulticamSel, MulticamSource};
 pub use narration::{Narration, VocalPitch};
 pub use script::{
     ScriptColor, ScriptDocument, ScriptElement, ScriptLine, ScriptLineColor, ScriptLineId, ScriptMark, ScriptMarkId, ScriptSlate, ScriptSlateId, ScriptTake,

@@ -164,6 +164,7 @@ fn importing_a_project_remaps_the_editable_relationships_between_sequences_and_a
         enabled: true,
         source: Some(subclip),
         framing: None,
+        faces: None,
     };
     q.multicam = Some(MulticamSource { cameras: vec![camera], ..Default::default() });
     q.merged = Some(MergedClip { video: Some(subclip), audio: vec![media], ..Default::default() });

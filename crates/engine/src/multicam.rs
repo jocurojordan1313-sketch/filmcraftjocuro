@@ -657,10 +657,16 @@ fn create_multicam(s: &mut Session, p: &Value) -> Result<Value> {
         for (k, c) in clips.iter().enumerate() {
             let (hv, ha) = flags[k];
             let link = (hv && ha).then(|| pr.alloc_id());
-            let mut cam = Camera { name: names[k].clone(), video_track: None, audio_tracks: Vec::new(), enabled: true, source: Some(c.item), framing: None };
+            let mut cam =
+                Camera { name: names[k].clone(), video_track: None, audio_tracks: Vec::new(), enabled: true, source: Some(c.item), framing: None, faces: None };
             if hv {
                 let mut v = placed_item(pr, c.item, TrackKind::Video, starts[k], c.range, &settings).ok_or_else(|| bad(cmd, "bad clip"))?;
                 v.link = link;
+                // A camera of another size (a 1080p phone next to a 720p webcam) shows its whole
+                // picture, not a cut-out of its middle: framing and face following then see all of it.
+                if pr.source_size(c.item).is_some_and(|sz| sz != (settings.width, settings.height)) {
+                    v.scale_to_frame = true;
+                }
                 placed.push((TrackKind::Video, vi, v));
                 cam.video_track = Some(vtracks[vi]);
                 vi += 1;

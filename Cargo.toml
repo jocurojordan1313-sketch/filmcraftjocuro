@@ -21,6 +21,7 @@ craft-tiff-ycbcr = { package = "craft-tiff", version = "0.1.0", git = "https://g
 # internal
 filmcraft-time = { path = "crates/time" }
 filmcraft-geom = { path = "crates/geom" }
+filmcraft-faces = { path = "crates/faces" }
 filmcraft-color = { path = "crates/color" }
 filmcraft-bitstream = { path = "crates/bitstream" }
 filmcraft-isobmff = { path = "crates/isobmff" }

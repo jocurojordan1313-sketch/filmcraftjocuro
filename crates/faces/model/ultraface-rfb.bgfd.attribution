@@ -1,0 +1,8 @@
+asset:        crates/faces/model/ultraface-rfb.bgfd
+title:        UltraFace RFB-320 face detector weights, converted
+author:       Linzaer (Ultra-Light-Fast-Generic-Face-Detector-1MB contributors)
+source:       https://github.com/Linzaer/Ultra-Light-Fast-Generic-Face-Detector-1MB commit dffdddda9794a50607cba8f318507a28c1c27cab, models/onnx/version-RFB-320.onnx (sha256 34cd7e60aeff28744c657de7a3dc64e872d506741de66987f3426f2b79f88017)
+license:      MIT
+license-file: crates/faces/model/ULTRAFACE-LICENSE
+added:        2026-12-12 by Claude (agent) for the Bin Goblin fork
+notes:        Converted by crates/faces/model/convert.py (batch norm folded into convolutions, half-float weights, box decoding moved to Rust). See crates/faces/model/README.md.

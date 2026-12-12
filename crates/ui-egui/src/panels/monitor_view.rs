@@ -153,6 +153,12 @@ pub(crate) fn route(app: &mut FilmcraftApp, ctx: &egui::Context, id: &str, param
         v.pan = [0.0, 0.0];
         return Some(Ok(json!({"monitor": pfx, "zoom": zoom})));
     }
+    if rest == "socialSafeZones" || rest.starts_with("socialSafeZones.") {
+        return Some(
+            social_safe(app, w, rest.strip_prefix("socialSafeZones.").unwrap_or(""), params)
+                .map(|on| json!({"monitor": pfx, "socialSafeZones": on.map(crate::panels::safe_zones::SocialPlatform::id)})),
+        );
+    }
     if let Some(pattern) = rest.strip_prefix("centerGrid.") {
         let (_, pattern) = CENTER_GRID_NAMES.iter().find(|(key, _)| *key == pattern)?;
         let v = view_mut(app, w);
@@ -425,6 +431,30 @@ pub(crate) fn poll_guides(app: &mut FilmcraftApp, ctx: &egui::Context) {
     }
 }
 
+/// Social Safe Zones: `which` is a platform id, `off`, or empty (toggle the last one shown, or
+/// turn on with `enabled`). What is shown now.
+fn social_safe(app: &mut FilmcraftApp, w: Which, which: &str, params: &Value) -> Result<Option<crate::panels::safe_zones::SocialPlatform>, String> {
+    use crate::panels::safe_zones::SocialPlatform;
+    let v = view_mut(app, w);
+    let next = match which {
+        "off" => None,
+        "" => {
+            let on = toggled(v.social_safe.is_some(), params);
+            on.then(|| v.social_safe.or(v.social_safe_last).unwrap_or(SocialPlatform::TikTok))
+        }
+        id => {
+            let p = SocialPlatform::from_id(id).ok_or_else(|| format!("unknown platform `{id}` (tiktok, reels, shorts, off)"))?;
+            // choosing the one already shown turns it off, as a menu radio row does
+            if v.social_safe == Some(p) && params.get("enabled").is_none() { None } else { Some(p) }
+        }
+    };
+    if next.is_some() {
+        v.social_safe_last = next;
+    }
+    v.social_safe = next;
+    Ok(next)
+}
+
 /// Menu checkmark state of a `view.*` command (None = not a toggle / radio item).
 pub fn checked(app: &FilmcraftApp, id: &str) -> Option<bool> {
     let rest = id.strip_prefix("view.")?;
@@ -451,12 +481,16 @@ pub fn checked(app: &FilmcraftApp, id: &str) -> Option<bool> {
     if let Some(z) = rest.strip_prefix("magnification.") {
         return Some(if z == "fit" { v.zoom.is_none() } else { ZOOMS.iter().find(|(n, _)| *n == z).is_some_and(|(_, f)| v.zoom == Some(*f)) });
     }
+    if let Some(id) = rest.strip_prefix("socialSafeZones.") {
+        return Some(if id == "off" { v.social_safe.is_none() } else { v.social_safe.is_some_and(|p| p.id() == id) });
+    }
     if let Some(pattern) = rest.strip_prefix("centerGrid.") {
         return CENTER_GRID_NAMES.iter().find(|(key, _)| *key == pattern).map(|(_, pattern)| v.center_grid && v.center_grid_pattern == *pattern);
     }
     match rest {
         "highQualityPlayback" => Some(v.high_quality),
         "safeMargins" => Some(v.safe_margins),
+        "socialSafeZones" => Some(v.social_safe.is_some()),
         "centerGrid" => Some(v.center_grid),
         "transparencyGrid" => Some(v.transparency_grid),
         "showRulers" => Some(v.show_rulers),

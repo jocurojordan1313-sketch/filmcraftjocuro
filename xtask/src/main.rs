@@ -51,6 +51,7 @@ const LAYERS: &[(&str, u8)] = &[
     ("project", 1),
     ("audio-dsp", 1),
     ("text", 1),
+    ("faces", 1),
     ("edit", 2),
     ("codecs", 2),
     ("keyframe", 2),
@@ -172,7 +173,7 @@ fn layers() -> Result<(), String> {
 const ASSET_EXT: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "svg", "ico", "icns", "bmp", "tif", "tiff", "heic", "avif", "exr", "ttf", "otf", "ttc", "woff", "woff2", "cube",
     "3dl", "lut", "look", "wav", "mp3", "aac", "flac", "ogg", "opus", "m4a", "aif", "aiff", "mp4", "mov", "m4v", "mkv", "webm", "avi", "mxf", "psd", "ai",
-    "eps", "pdf", "prproj", "ffx", "prfpset", "mogrt", "aep",
+    "eps", "pdf", "prproj", "ffx", "prfpset", "mogrt", "aep", "bgfd", "onnx",
 ];
 
 /// Sidecar fields that must be present and non-empty.

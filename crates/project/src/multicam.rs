@@ -65,6 +65,41 @@ pub struct Camera {
     /// (9:16) sequence made from widescreen cameras. None: the clips keep their own Motion.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub framing: Option<Framing>,
+    /// Where this camera's main face is over time (Track Faces). While it is set, reframing makes
+    /// the camera's clips follow the face, on top of [`Camera::framing`]'s zoom.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub faces: Option<FaceTrack>,
+}
+
+/// A camera's face track ([`Camera::faces`]): where its main face is at evenly spaced times of the
+/// multi-camera source, and how a camera path follows it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FaceTrack {
+    /// `[time, x, y, height]`: the time in seconds of the multi-camera source sequence, and the
+    /// face's centre and height as fractions of the camera's picture (0 = left / top). A height of
+    /// 0 marks a time where no face was found.
+    pub samples: Vec<[f32; 4]>,
+    /// How far the face may move, as a fraction of the picture, before the framing follows.
+    #[serde(default = "FaceTrack::default_dead_zone")]
+    pub dead_zone: f32,
+    /// How gently the framing glides after the face, in seconds (larger is slower).
+    #[serde(default = "FaceTrack::default_smoothing")]
+    pub smoothing: f32,
+}
+
+impl FaceTrack {
+    pub const DEFAULT_DEAD_ZONE: f32 = 0.03;
+    pub const DEFAULT_SMOOTHING: f32 = 0.45;
+    fn default_dead_zone() -> f32 {
+        Self::DEFAULT_DEAD_ZONE
+    }
+    fn default_smoothing() -> f32 {
+        Self::DEFAULT_SMOOTHING
+    }
+    /// Whether any sample holds a face.
+    pub fn found_any(&self) -> bool {
+        self.samples.iter().any(|s| s[3] > 0.0 && s.iter().all(|v| v.is_finite()))
+    }
 }
 
 /// A camera's framing window ([`Camera::framing`]): the point of the camera's picture kept at the
@@ -233,6 +268,7 @@ impl Sequence {
                     enabled: true,
                     source: None,
                     framing: None,
+                    faces: None,
                 })
                 .collect(),
             audio: MulticamAudio::AllCameras,

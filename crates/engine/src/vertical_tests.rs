@@ -167,3 +167,68 @@ fn stacking_shows_two_cameras_and_unstacking_puts_one_back() {
     };
     assert!(row_lit_after, "one camera fills the whole frame again");
 }
+
+/// A face track that sits at `x0` for the first second and at `x1` after it.
+fn face_track(x0: f32, x1: f32) -> filmcraft_project::FaceTrack {
+    let samples = (0..16).map(|i| [i as f32 * 0.125, if i < 8 { x0 } else { x1 }, 0.4, 0.3]).collect();
+    filmcraft_project::FaceTrack { samples, dead_zone: 0.03, smoothing: 0.1 }
+}
+
+#[test]
+fn a_camera_with_a_face_track_keyframes_its_clips_along_the_face() {
+    let (mut s, src) = vertical_session();
+    {
+        let mut p = (*s.project).clone();
+        p.sequence_mut(src).unwrap().multicam.as_mut().unwrap().cameras[0].faces = Some(face_track(0.3, 0.7));
+        s.project = std::sync::Arc::new(p);
+    }
+    let r = s.execute("multicam.reframe", json!({})).unwrap();
+    assert_eq!(r["reframed"], 1);
+    let it = v(&s, 0)[0].clone();
+    let pos = it.effect("motion").unwrap().param("position").unwrap();
+    assert!(pos.keyframes.len() >= 2, "the face moved, so Position is keyframed");
+    // keyframes are timed in the clip's media time, inside the part of the source it shows
+    let (lo, hi) = (it.source_in, it.source_out());
+    assert!(
+        pos.keyframes.iter().all(|k| k.time >= lo && k.time <= hi),
+        "{:?} outside {lo:?}..{hi:?}",
+        pos.keyframes.iter().map(|k| k.time).collect::<Vec<_>>()
+    );
+    // the face moves right, so the picture moves left
+    let x = |t: Tick| pos.vec2_at(t).x;
+    assert!(x(it.source_in) > x(it.source_out()), "{} then {}", x(it.source_in), x(it.source_out()));
+    // a keyframed clip of a following camera is still reframed (its keyframes are the follow's)
+    {
+        let mut p = (*s.project).clone();
+        p.sequence_mut(src).unwrap().multicam.as_mut().unwrap().cameras[0].faces = Some(face_track(0.7, 0.3));
+        s.project = std::sync::Arc::new(p);
+    }
+    s.execute("multicam.reframe", json!({})).unwrap();
+    let it = v(&s, 0)[0].clone();
+    let pos = it.effect("motion").unwrap().param("position").unwrap();
+    assert!(pos.vec2_at(it.source_in).x < pos.vec2_at(it.source_out()).x, "the new path replaced the old keyframes");
+    // stop following: the keyframes go
+    s.execute("multicam.trackFaces", json!({"camera": 1, "sequence": src.0, "clear": true})).unwrap();
+    let it = v(&s, 0)[0].clone();
+    assert!(!it.effect("motion").unwrap().param("position").unwrap().is_animated());
+    assert!(s.project.sequence(src).unwrap().multicam.as_ref().unwrap().cameras[0].faces.is_none());
+}
+
+#[test]
+fn following_a_clip_without_a_face_changes_nothing() {
+    let (mut s, _) = vertical_session();
+    // a plain clip of generated footage (no people in it)
+    let item = s.project.sequence(v(&s, 0)[0].item).unwrap().video_tracks[0].items[0].item;
+    let mut p = (*s.project).clone();
+    let edit = p.new_sequence("Plain", SequenceSettings { width: 90, height: 160, frame_rate: FrameRate::FPS_24, ..Default::default() }, 1, 1, None);
+    s.project = std::sync::Arc::new(p);
+    s.state.active_sequence = Some(edit);
+    s.execute("source.open", json!({"item": item.0})).unwrap();
+    s.execute("source.overwrite", json!({})).unwrap();
+    let clip = v(&s, 0)[0].clone();
+    let r = s.execute("clip.followFace", json!({"clips": [clip.id.0], "wait": true, "rate": 2})).unwrap();
+    assert_eq!(r["applied"]["followed"][0]["picturesWithFace"], 0, "{r}");
+    assert_eq!(r["applied"]["followed"][0]["keyframes"], 0);
+    assert_eq!(v(&s, 0)[0].effects, clip.effects, "nothing was keyframed");
+    assert!(s.execute("clip.followFace", json!({"clips": [clip.id.0], "zoom": 50})).is_err(), "zoom out of range");
+}

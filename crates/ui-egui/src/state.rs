@@ -327,6 +327,11 @@ pub struct MonitorView {
     /// length (start, end), set with the zoom bar under the ruler; None = all of it.
     pub time_zoom: Option<[f64; 2]>,
     pub safe_margins: bool,
+    /// Social Safe Zones: the platform whose interface areas are shaded over the picture (None:
+    /// off).
+    pub social_safe: Option<crate::panels::safe_zones::SocialPlatform>,
+    /// The platform Social Safe Zones last showed, for the plain toggle.
+    pub social_safe_last: Option<crate::panels::safe_zones::SocialPlatform>,
     /// Centering Grid: rule-of-thirds lines and a centre cross over the picture help place a
     /// subject in the middle (or on a third) of the frame.
     pub center_grid: bool,
@@ -360,6 +365,8 @@ impl Default for MonitorView {
             pan: [0.0, 0.0],
             time_zoom: None,
             safe_margins: false,
+            social_safe: None,
+            social_safe_last: None,
             center_grid: false,
             center_grid_pattern: CenterGridPattern::Thirds,
             transparency_grid: false,
