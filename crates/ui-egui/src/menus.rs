@@ -926,6 +926,11 @@ fn route_command(
     if let Some(r) = crate::panels::speech_model::route(app, id, &params, menu) {
         return r;
     }
+    // Transcribe from the interface runs in the background, with progress and Cancel, so a long
+    // recording doesn't freeze the editor; scripts and agents (`engine.execute`) still wait.
+    if menu && id == "transcript.generate" && params.get("wait").is_none() && params.is_object() {
+        params["wait"] = json!(false);
+    }
     if let Some(r) = crate::panels::menu_dialogs::route(app, ctx, id, &params, menu) {
         if let Err(e) = &r {
             app.ui.status = e.clone();

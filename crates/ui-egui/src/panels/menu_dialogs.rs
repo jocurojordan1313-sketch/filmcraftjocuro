@@ -31,6 +31,10 @@ pub(crate) fn meta(command: &str) -> Option<(&'static str, &'static str, &'stati
         "help.systemCompatibilityReport" => (tl!("System Compatibility Report"), "systemReport", tl!("Close")),
         "file.newColorMatte" => (tl!("New Color Matte"), "colorMatte", tl!("OK")),
         "project.matteColor" => (tl!("Color Matte Color"), "matteColor", tl!("OK")),
+        "transcript.removePauses" => (tl!("Remove Pauses"), "removePauses", tl!("Remove")),
+        "transcript.removeFillers" => (tl!("Remove Filler Words"), "removeFillers", tl!("Remove")),
+        "transcript.cleanCurseWords" => (tl!("Bleep Curse Words"), "curseWords", tl!("Apply")),
+        "transcript.shortenLongWords" => (tl!("Shorten Long Words"), "longWords", tl!("Shorten")),
         _ => return None,
     })
 }
@@ -53,6 +57,10 @@ fn dialog_command(id: &str) -> Option<&'static str> {
         "markers.addFlashCue" => "markers.addFlashCue",
         "file.newColorMatte" => "file.newColorMatte",
         "project.matteColor" => "project.matteColor",
+        "transcript.removePauses" => "transcript.removePauses",
+        "transcript.removeFillers" => "transcript.removeFillers",
+        "transcript.cleanCurseWords" => "transcript.cleanCurseWords",
+        "transcript.shortenLongWords" => "transcript.shortenLongWords",
         _ => return None,
     })
 }
@@ -176,6 +184,26 @@ fn defaults(app: &mut FilmcraftApp, cmd: &str, bin: Option<Option<u64>>) -> Resu
             json!({"tracks":s.active_sequence().map(|q| (1..=q.audio_tracks.len()).map(|i| format!("A{i}")).collect::<Vec<_>>()).unwrap_or_default()}),
         ),
         "file.saveAsTemplate" => (json!({"name":s.project.name}), Value::Null),
+        "transcript.removePauses" => {
+            let c = &s.prefs.text_cleanup;
+            (json!({"minSeconds": c.pause_longer_than, "targetSeconds": c.pause_target}), Value::Null)
+        }
+        "transcript.removeFillers" => (json!({"fillers": s.prefs.text_cleanup.fillers.join(", ")}), Value::Null),
+        "transcript.cleanCurseWords" => {
+            let c = &s.prefs.text_cleanup;
+            let custom = !c.bleep_sound.trim().is_empty();
+            (
+                json!({
+                    "words": c.curse_words.join(", "),
+                    "action": c.curse_action,
+                    "soundChoice": if custom { "custom" } else { "builtin" },
+                    "soundPath": c.bleep_sound,
+                    "gainDb": c.bleep_gain_db,
+                }),
+                Value::Null,
+            )
+        }
+        "transcript.shortenLongWords" => (json!({"maxSeconds": s.prefs.text_cleanup.word_max}), Value::Null),
         "markers.addFlashCue" => (json!({"name":"","comment":""}), Value::Null),
         "file.newColorMatte" => {
             let st = s.active_sequence().map(|q| q.settings.clone()).unwrap_or_default();
@@ -416,6 +444,37 @@ fn params_for(cmd: &str, info: &Value, fields: &DialogFields) -> Vec<Param> {
         }
         "clip.sourceSettings" => source_settings_rows(info),
         "file.saveAsTemplate" => vec![text("name", tl!("Template Name"))],
+        "transcript.removePauses" => vec![
+            Param::read_only_text(
+                "note",
+                "",
+                tl!("People hear pauses of about 0.6 seconds between phrases as the most natural. Shorter ones make lines run into each other."),
+            )
+            .full_width(),
+            Param::number("minSeconds", tl!("Shorten pauses longer than (seconds)"), 0.8, 0.05, 2).bounds(Some(0.1), Some(10.0)),
+            Param::number("targetSeconds", tl!("Leave each pause at (seconds)"), 0.6, 0.05, 2).bounds(Some(0.0), Some(10.0)),
+        ],
+        "transcript.removeFillers" => vec![text("fillers", tl!("Words to remove")).hint(tl!("Separate them with commas. Phrases like \"you know\" work too."))],
+        "transcript.cleanCurseWords" => vec![
+            text("words", tl!("Curse words"))
+                .hint(tl!("Separate with commas. word* also catches longer forms (shit* finds shitty); *word* finds it anywhere in a word.")),
+            choice("action", tl!("What to do"), &[("bleep", tl!("Bleep")), ("mute", tl!("Mute")), ("remove", tl!("Cut out"))], true),
+            choice("soundChoice", tl!("Bleep sound"), &[("builtin", tl!("Classic beep")), ("custom", tl!("My own sound file"))], true)
+                .visible_when("action", "bleep"),
+            text("soundPath", tl!("Sound file"))
+                .hint(tl!("Drag a sound file here or paste its full path (WAV, MP3, AIFF, M4A)."))
+                .visible_when("soundChoice", "custom"),
+            Param::number("gainDb", tl!("Bleep volume (dB)"), -6.0, 1.0, 0).bounds(Some(-60.0), Some(12.0)).visible_when("action", "bleep"),
+        ],
+        "transcript.shortenLongWords" => vec![
+            Param::read_only_text(
+                "note",
+                "",
+                tl!("Everyday words last about a quarter to half a second. A word held longer than this has its middle trimmed."),
+            )
+            .full_width(),
+            Param::number("maxSeconds", tl!("Longest a word may run (seconds)"), 1.0, 0.05, 2).bounds(Some(0.2), Some(5.0)),
+        ],
         "markers.addFlashCue" => vec![text("name", tl!("Name")), text("comment", tl!("Comments"))],
         "file.newColorMatte" | "project.matteColor" => {
             let c = fields.color("color").unwrap_or([0.0; 3]);
@@ -467,6 +526,27 @@ fn run(app: &mut FilmcraftApp, command: &str, mut p: Value) -> Result<Option<Str
     if command == "sequence.transcribe" && crate::panels::speech_model::request(app, command, p.clone()) {
         return Ok(None);
     }
+    // in the background, with progress and Cancel in the Transcript tab
+    if command == "sequence.transcribe" && p.get("wait").is_none() && p.is_object() {
+        p["wait"] = json!(false);
+    }
+    // Bin Goblin's clean-up dialogs keep what they ran with as the new defaults
+    if command.starts_with("transcript.")
+        && let Some(m) = p.as_object_mut()
+    {
+        m.remove("note");
+        if matches!(command, "transcript.removePauses" | "transcript.removeFillers" | "transcript.cleanCurseWords" | "transcript.shortenLongWords") {
+            m.insert("remember".into(), json!(true));
+        }
+        if command == "transcript.cleanCurseWords" {
+            let custom = m.remove("soundChoice").and_then(|v| v.as_str().map(str::to_string)) == Some("custom".into());
+            let path = m.remove("soundPath").and_then(|v| v.as_str().map(|s| s.trim().trim_matches(['"', '\'']).to_string())).unwrap_or_default();
+            if custom && path.is_empty() {
+                return Err(tl!("Choose a sound file for the bleep, or pick Classic beep.").into());
+            }
+            m.insert("sound".into(), json!(if custom { path } else { String::new() }));
+        }
+    }
     // the as-shot white balance takes no temperature / tint
     if command == "clip.sourceSettings"
         && p["whiteBalance"] == "asShot"
@@ -476,6 +556,20 @@ fn run(app: &mut FilmcraftApp, command: &str, mut p: Value) -> Result<Option<Str
         m.remove("tint");
     }
     let result = app.session.execute(command, p).map_err(|e| e.to_string())?;
+    // what the clean-up did, said in the status bar
+    let secs = result["seconds"].as_f64().unwrap_or(0.0);
+    match command {
+        "transcript.removePauses" => {
+            app.ui.status = tlf!("Shortened {n} pauses, {s} seconds shorter", n = result["removed"].as_u64().unwrap_or(0), s = format!("{secs:.1}"))
+        }
+        "transcript.removeFillers" => app.ui.status = tlf!("Removed {n} filler words", n = result["removed"].as_u64().unwrap_or(0)),
+        "transcript.shortenLongWords" => app.ui.status = tlf!("Shortened {n} long words", n = result["found"].as_array().map_or(0, Vec::len)),
+        "transcript.cleanCurseWords" => {
+            let n = result["words"].as_u64().unwrap_or(0);
+            app.ui.status = if n == 0 { tl!("No curse words found").into() } else { tlf!("Cleaned up {n} curse words", n = n) };
+        }
+        _ => {}
+    }
     if command == "edit.find" {
         return Ok(Some(tlf!("Match {n} of {total}", n = result["index"].as_u64().unwrap_or(0) + 1, total = result["matches"].as_u64().unwrap_or(0))));
     }

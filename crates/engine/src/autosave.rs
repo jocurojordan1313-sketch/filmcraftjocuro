@@ -202,6 +202,8 @@ pub struct Preferences {
     /// and `prefs.reset` refuse this section ([`crate::Session::set_agent_settings`] is the dialog's
     /// way in).
     pub integrations: Integrations,
+    /// Bin Goblin: the transcript clean-up settings (pauses, fillers, curse words, long words).
+    pub text_cleanup: crate::text_cleanup::CleanupPrefs,
 }
 
 impl Default for Preferences {
@@ -230,6 +232,7 @@ impl Default for Preferences {
             project_panel: Default::default(),
             media_browser: Default::default(),
             integrations: Default::default(),
+            text_cleanup: Default::default(),
         }
     }
 }

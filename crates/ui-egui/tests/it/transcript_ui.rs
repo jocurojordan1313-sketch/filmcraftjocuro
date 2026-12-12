@@ -11,6 +11,10 @@ use serde_json::{Value, json};
 driver!(Driver);
 
 impl Driver {
+    fn dialog_open(&mut self, key: &str) -> bool {
+        self.ok("ui.inspect", json!({}))["dialogs"].as_array().unwrap().iter().any(|dialog| dialog["key"] == key)
+    }
+
     fn demo() -> Self {
         Self::open(demo_session(), with_snapshots(builder()))
     }
@@ -81,8 +85,42 @@ fn transcript_toolbar_removes_pauses() {
     let _ = d.harness.get_by_role_and_label(egui::accesskit::Role::Button, "Remove Pauses");
     d.ok("ui.click", json!({"id": "text.transcript.removePauses"}));
     d.frames(3);
+    // Bin Goblin: the options open first, with the natural 0.6 s pause as the default
+    assert!(d.dialog_open("removePauses"), "Remove Pauses asks how long to leave the pauses");
+    d.ok("ui.dialog.confirm", json!({"dialog": "top"}));
+    d.frames(3);
     let after = gap(&mut d);
     assert!(after < before / 2.0, "the pause was removed: {before} -> {after}");
+    let seconds = after / filmcraft_time::TICKS_PER_SECOND as f64;
+    assert!((seconds - 0.6).abs() < 0.1, "left at a natural 0.6 s: {seconds}");
+}
+
+/// Bin Goblin: Bleep Curse Words opens its options from the Transcript toolbar and mutes the word.
+#[test]
+fn transcript_toolbar_mutes_curse_words() {
+    let mut d = Driver::demo();
+    d.ok("ui.set", json!({"workspace": "Captions and Graphics"}));
+    d.frames(2);
+    d.ok("ui.click", json!({"id": "text.tab.Transcript"}));
+    d.frames(3);
+    let probe = demo_session();
+    let item = probe.active_sequence().unwrap().audio_tracks[0].items[0].clone();
+    let tk = |s: f64| item.source_in.0 + (s * filmcraft_time::TICKS_PER_SECOND as f64) as i64;
+    let words = json!([
+        {"text": "Holy", "start": tk(0.5), "end": tk(0.9)},
+        {"text": "shit.", "start": tk(1.0), "end": tk(1.5)}
+    ]);
+    d.ok("engine.execute", json!({"command": "transcript.set", "params": {"item": item.item.0, "transcript": {"language": "en", "words": words}}}));
+    d.frames(3);
+    d.ok("ui.click", json!({"id": "text.transcript.curseWords"}));
+    d.frames(3);
+    assert!(d.dialog_open("curseWords"), "the curse-word options open");
+    d.ok("ui.dialog.set", json!({"dialog": "top", "fields": [{"field": "action", "value": "mute"}]}));
+    d.ok("ui.dialog.confirm", json!({"dialog": "top"}));
+    d.frames(3);
+    let off = d.app().session.active_sequence().unwrap().audio_tracks.iter().flat_map(|t| &t.items).filter(|i| !i.enabled).count();
+    assert!(off >= 1, "the sound under the curse word is off");
+    assert_eq!(d.app().session.prefs.text_cleanup.curse_action, "mute", "the choice is remembered");
 }
 
 /// #5614: Remove Pauses and Create captions both remain available in a narrow Text panel.

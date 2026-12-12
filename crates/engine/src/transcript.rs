@@ -693,6 +693,7 @@ struct CompletedParts {
     stores: Vec<crate::transcript_long::Store>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn transcribe_in_parts(
     source: &AudioSource,
     range: TimeRange,
@@ -701,6 +702,7 @@ fn transcribe_in_parts(
     transcriber: &dyn Transcriber,
     opts: &Options,
     part_seconds: u64,
+    progress: &mut dyn FnMut(f32) -> bool,
 ) -> std::result::Result<CompletedParts, PartsError> {
     use crate::transcript_long::{CUT_SEARCH_SECONDS, Store, cut_point, merge_part};
     let rate = u64::from(asr::SAMPLE_RATE);
@@ -729,7 +731,10 @@ fn transcribe_in_parts(
         if options.language.is_none() && !language.is_empty() {
             options.language = Some(language.clone());
         }
-        let transcript = from_asr(transcriber.transcribe(piece, &options, &mut |_, _| true).map_err(PartsError::Speech)?);
+        let done_before = start as f32 / total.max(1) as f32;
+        let share = span as f32 / total.max(1) as f32;
+        let transcript =
+            from_asr(transcriber.transcribe(piece, &options, &mut |f, _| progress(done_before + f.clamp(0.0, 1.0) * share)).map_err(PartsError::Speech)?);
         if language.is_empty() {
             language = transcript.language.clone();
         }
@@ -751,7 +756,48 @@ fn transcribe_in_parts(
     Ok(CompletedParts { transcript: all, stores: store.into_iter().collect() })
 }
 
-fn generate(s: &mut Session, p: &Value) -> Result<Value> {
+/// One item of a transcription, read from the session before the work starts.
+struct ItemWork {
+    item: ItemId,
+    ranges: Vec<TimeRange>,
+    source: AudioSource,
+    /// Where the result is cached, when it may be.
+    cache_key: Option<crate::transcript_cache::Key>,
+    /// With `merge`: the transcript the new words are spliced into.
+    base: Option<Transcript>,
+}
+
+/// Everything a transcription needs, without the session: it can run on another thread.
+struct Work {
+    span: Span,
+    channel: Channel,
+    merge: bool,
+    model: String,
+    opts: Options,
+    available: Option<u64>,
+    requested_mode: Option<crate::transcript_long::Mode>,
+    requested_part_seconds: u64,
+    items: Vec<ItemWork>,
+    rec: Option<Arc<dyn Transcriber>>,
+}
+
+/// What a transcription made, for [`save_transcripts`].
+#[derive(Default)]
+struct Finished {
+    /// (item, transcript, ranges, part stores to remove once saved, cache key to store under)
+    done: Vec<(ItemId, Transcript, Vec<TimeRange>, Vec<crate::transcript_long::Store>, Option<crate::transcript_cache::Key>)>,
+    skipped: Vec<u64>,
+    cached: Vec<u64>,
+    unreadable: Vec<String>,
+}
+
+/// Raised by the progress callback to stop a background transcription.
+const CANCELLED: &str = "transcription cancelled";
+
+/// Read what `transcript.generate` needs from the session: the items, their sources, and the
+/// recogniser (loaded here, so a model that fails to load fails at once). Items the cache has are
+/// finished already.
+fn prepare(s: &Session, p: &Value) -> Result<(Work, Finished)> {
     let channel = channel_p(p)?;
     let span = span_p(s, p)?;
     let requested_part_seconds = requested_part_seconds(p, "transcript.generate")?;
@@ -772,50 +818,56 @@ fn generate(s: &mut Session, p: &Value) -> Result<Value> {
     // Only a whole-item mix that replaces the transcript is the file's transcript; a channel, a
     // range or a merge neither reuses the media cache nor stores in it.
     let cache = transcript_cache(s).filter(|_| matches!(span, Span::Whole) && channel == Channel::Mix && !merge);
-    // Loaded at the first item the cache doesn't have, so reusing never loads the model.
-    let mut t: Option<Arc<dyn Transcriber>> = None;
-    let mut done: Vec<(ItemId, Transcript, Vec<TimeRange>, Vec<crate::transcript_long::Store>)> = Vec::new();
-    let mut skipped = Vec::new();
-    let mut cached = Vec::new();
-    let mut unreadable: Vec<String> = Vec::new();
-    'items: for item in items {
+    let mut fin = Finished::default();
+    let mut work = Vec::new();
+    for item in items {
         let ranges = media_ranges(s, item, span);
         let key = cache.as_ref().filter(|_| may_use_cache(s, item)).and_then(|_| cache_key(s, item, &model, &opts));
         if let (Some(dir), Some(key)) = (&cache, &key)
             && let Some(tr) = crate::transcript_cache::load(dir, key)
         {
-            cached.push(item.0);
-            done.push((item, tr, ranges, Vec::new()));
+            fin.cached.push(item.0);
+            fin.done.push((item, tr, ranges, Vec::new(), None));
             continue;
         }
         if ranges.is_empty() {
-            skipped.push(item.0);
+            fin.skipped.push(item.0);
             continue;
         }
-        let source = match audio_source(s, item, channel, &ranges) {
-            Ok(Some(source)) => source,
-            Ok(None) => {
-                skipped.push(item.0);
-                continue;
+        match audio_source(s, item, channel, &ranges) {
+            Ok(Some(source)) => {
+                let base = merge.then(|| s.project.transcripts.get(&item).map(|t| (**t).clone()).unwrap_or_default());
+                work.push(ItemWork { item, ranges, source, cache_key: key.filter(|_| cache.is_some()), base });
             }
+            Ok(None) => fin.skipped.push(item.0),
             Err(e) => {
                 log::warn!("transcript.generate: {e}");
-                skipped.push(item.0);
-                unreadable.push(e);
-                continue;
+                fin.skipped.push(item.0);
+                fin.unreadable.push(e);
             }
-        };
-        // The recogniser is loaded before the audio is decoded, so a model that fails to load
-        // fails before a long recording is read.
-        let rec = match &t {
-            Some(t) => t.clone(),
-            None => t.insert(transcriber(s, &model)?).clone(),
-        };
+        }
+    }
+    // Loaded only when something is left to hear, so reusing the cache never loads the model.
+    let rec = if work.is_empty() { None } else { Some(transcriber(s, &model)?) };
+    Ok((Work { span, channel, merge, model, opts, available, requested_mode, requested_part_seconds, items: work, rec }, fin))
+}
+
+/// Transcribe the items of `w`; `progress(item, fraction of that item)` returns false to stop.
+fn run_work(w: Work, mut fin: Finished, progress: &mut dyn FnMut(usize, f32) -> bool) -> Result<Finished> {
+    let Work { span, channel, merge, model, opts, available, requested_mode, requested_part_seconds, items, rec } = w;
+    let Some(rec) = rec else { return Ok(fin) };
+    'items: for (n, work) in items.into_iter().enumerate() {
+        let ItemWork { item, ranges, source, cache_key, base } = work;
+        if !progress(n, 0.0) {
+            return Err(EngineError::Other(CANCELLED.into()));
+        }
         // Without `merge` the result replaces the transcript; with it, the words outside the
         // transcribed ranges stay.
-        let mut out = if merge { s.project.transcripts.get(&item).map(|t| (**t).clone()).unwrap_or_default() } else { Transcript::default() };
+        let mut out = base.unwrap_or_default();
         let mut stores = Vec::new();
-        for &range in &ranges {
+        let count = ranges.len().max(1) as f32;
+        for (r, &range) in ranges.iter().enumerate() {
+            let mut each = |f: f32| progress(n, (r as f32 + f.clamp(0.0, 1.0)) / count);
             let rate = i64::from(asr::SAMPLE_RATE);
             let first = range.start.to_units_floor(rate).max(0);
             let last = range.end().to_units_floor(rate).max(first);
@@ -825,35 +877,38 @@ fn generate(s: &mut Session, p: &Value) -> Result<Value> {
             let plan = crate::transcript_long::plan(samples, &model, available, resumed, requested_part_seconds);
             let mode = requested_mode.unwrap_or(plan.recommended);
             let (mut tr, offset) = match mode {
-                crate::transcript_long::Mode::Segmented => match transcribe_in_parts(&source, range, channel, &key, rec.as_ref(), &opts, plan.part_seconds) {
-                    Ok(parts) => {
-                        stores.extend(parts.stores);
-                        (parts.transcript, Tick::ZERO)
+                crate::transcript_long::Mode::Segmented => {
+                    match transcribe_in_parts(&source, range, channel, &key, rec.as_ref(), &opts, plan.part_seconds, &mut each) {
+                        Ok(parts) => {
+                            stores.extend(parts.stores);
+                            (parts.transcript, Tick::ZERO)
+                        }
+                        Err(PartsError::Speech(error)) => return Err(cancel_or(error, &mut each)),
+                        Err(PartsError::Read(error)) => {
+                            log::warn!("transcript.generate: {error}");
+                            fin.skipped.push(item.0);
+                            fin.unreadable.push(error);
+                            continue 'items;
+                        }
                     }
-                    Err(PartsError::Speech(error)) => return Err(speech_err(error)),
-                    Err(PartsError::Read(error)) => {
-                        log::warn!("transcript.generate: {error}");
-                        skipped.push(item.0);
-                        unreadable.push(error);
-                        continue 'items;
-                    }
-                },
+                }
                 crate::transcript_long::Mode::Whole => {
                     if let Some(store) = crate::transcript_long::Store::open(&key) {
                         // A successful whole-item retry supersedes any older partial run; keep
-                        // that store until the project edit below commits.
+                        // that store until the project edit commits.
                         stores.push(store);
                     }
                     let (audio, offset) = match read_audio(&source, range, channel) {
                         Ok(read) => read,
                         Err(error) => {
                             log::warn!("transcript.generate: {error}");
-                            skipped.push(item.0);
-                            unreadable.push(error);
+                            fin.skipped.push(item.0);
+                            fin.unreadable.push(error);
                             continue 'items;
                         }
                     };
-                    (from_asr(rec.transcribe(&audio, &opts, &mut |_, _| true).map_err(speech_err)?), offset)
+                    let heard = rec.transcribe(&audio, &opts, &mut |f, _| each(f));
+                    (from_asr(heard.map_err(|e| cancel_or(e, &mut each))?), offset)
                 }
             };
             tr.normalize();
@@ -869,30 +924,46 @@ fn generate(s: &mut Session, p: &Value) -> Result<Value> {
                 out.splice(range, &tr).map_err(|e| bad("transcript.generate", format!("item {}: {e}", item.0)))?;
             }
         }
-        // The audio came from the file itself (`audio_source` and `read_audio` refuse the offline
-        // slate and deferred reads). Stored only if the file still is what the key says after
-        // decoding (a cheap guard: the fingerprint covers the size and both ends, not every byte).
-        if let (Some(dir), Some(key)) = (&cache, &key)
-            && current_identity(s, item) == Some(key.identity)
-            && let Err(e) = crate::transcript_cache::store(dir, key, &out)
-        {
-            // The transcript is still used; only the next project has to transcribe it again.
-            log::warn!("could not cache the transcript of item {}: {e}", item.0);
-        }
-        done.push((item, out, ranges, stores));
+        progress(n, 1.0);
+        fin.done.push((item, out, ranges, stores, cache_key));
     }
-    if done.is_empty() {
+    Ok(fin)
+}
+
+/// A recogniser error, or "cancelled" when the progress callback asked to stop.
+fn cancel_or(e: SpeechError, progress: &mut dyn FnMut(f32) -> bool) -> EngineError {
+    if !progress(1.0) { EngineError::Other(CANCELLED.into()) } else { speech_err(e) }
+}
+
+/// Store the transcripts of a finished transcription as one undo step, cache them, and report.
+fn save_transcripts(s: &mut Session, mut fin: Finished, span: Span) -> Result<Value> {
+    if fin.done.is_empty() {
         // say why a clip with audio could not be read, not that there was no audio
-        if let Some(e) = unreadable.first() {
+        if let Some(e) = fin.unreadable.first() {
             return Err(EngineError::Other(e.clone()));
         }
         let msg =
             if matches!(span, Span::Whole) { "none of the clips has audio to transcribe" } else { "none of the clips has audio in the range to transcribe" };
         return Err(EngineError::Other(msg.into()));
     }
-    let report: Vec<Value> = done
+    // The audio came from the file itself (`audio_source` and `read_audio` refuse the offline
+    // slate and deferred reads). Stored only if the file still is what the key says after
+    // decoding (a cheap guard: the fingerprint covers the size and both ends, not every byte).
+    if let Some(dir) = transcript_cache(s) {
+        for (item, out, _, _, key) in &fin.done {
+            if let Some(key) = key
+                && current_identity(s, *item) == Some(key.identity)
+                && let Err(e) = crate::transcript_cache::store(&dir, key, out)
+            {
+                // The transcript is still used; only the next project has to transcribe it again.
+                log::warn!("could not cache the transcript of item {}: {e}", item.0);
+            }
+        }
+    }
+    let report: Vec<Value> = fin
+        .done
         .iter()
-        .map(|(i, t, ranges, _)| {
+        .map(|(i, t, ranges, _, _)| {
             let mut v = json!({"item": i.0, "words": t.words.len(), "speakers": t.speakers.len(), "language": t.language, "source": t.source});
             if !matches!(span, Span::Whole) {
                 v["ranges"] = ranges.iter().map(|r| range_json(*r)).collect();
@@ -900,8 +971,8 @@ fn generate(s: &mut Session, p: &Value) -> Result<Value> {
             v
         })
         .collect();
-    let stores: Vec<_> = done.iter_mut().flat_map(|(_, _, _, stores)| std::mem::take(stores)).collect();
-    let done: Vec<(ItemId, Transcript)> = done.into_iter().map(|(i, t, _, _)| (i, t)).collect();
+    let stores: Vec<_> = fin.done.iter_mut().flat_map(|(_, _, _, stores, _)| std::mem::take(stores)).collect();
+    let done: Vec<(ItemId, Transcript)> = fin.done.into_iter().map(|(i, t, _, _, _)| (i, t)).collect();
     s.edit("Transcribe", move |pr, _| {
         for (i, t) in done {
             pr.transcripts.insert(i, Arc::new(t));
@@ -911,7 +982,87 @@ fn generate(s: &mut Session, p: &Value) -> Result<Value> {
     for store in stores {
         store.remove();
     }
-    Ok(json!({"items": report, "skipped": skipped, "cached": cached, "errors": unreadable}))
+    Ok(json!({"items": report, "skipped": fin.skipped, "cached": fin.cached, "errors": fin.unreadable}))
+}
+
+/// A transcription running in the background (`"wait": false`), saved by [`poll`] when it ends.
+pub struct BackgroundTranscription {
+    pub job: u64,
+    span: Span,
+    /// The project it belongs to ([`Session::document_epoch`]): another project opened meanwhile gets nothing.
+    epoch: u64,
+    result: Arc<std::sync::Mutex<Option<Result<Finished>>>>,
+}
+
+/// The background transcription that is running, if any: its job id.
+pub fn running_job(s: &Session) -> Option<u64> {
+    s.transcriptions.iter().map(|t| t.job).find(|id| s.jobs.iter().any(|j| j.id == *id && !j.progress.finished.load(std::sync::atomic::Ordering::Relaxed)))
+}
+
+/// Save the transcripts of background transcriptions that finished (one undo step each).
+pub fn poll(s: &mut Session) {
+    use std::sync::atomic::Ordering;
+    let mut k = 0;
+    while k < s.transcriptions.len() {
+        let taken = s.transcriptions[k].result.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        let Some(result) = taken else {
+            k += 1;
+            continue;
+        };
+        let t = s.transcriptions.remove(k);
+        let job = s.jobs.iter().find(|j| j.id == t.job).map(|j| (j.progress.clone(), j.result.clone()));
+        let cancelled = job.as_ref().is_some_and(|(prog, _)| prog.cancel.load(Ordering::Relaxed));
+        let outcome = match result {
+            _ if cancelled => Err("Transcription cancelled".to_string()),
+            _ if t.epoch != s.document_epoch => Err("Another project was opened, so the transcript was not saved".to_string()),
+            Ok(fin) => save_transcripts(s, fin, t.span).map(|_| "Transcribed".to_string()).map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        if let Err(e) = &outcome {
+            log::info!("background transcription {}: {e}", t.job);
+        }
+        if let Some((prog, res)) = job {
+            crate::narration::finish(&prog, &res, outcome, web_time::Instant::now());
+        }
+    }
+}
+
+fn generate(s: &mut Session, p: &Value) -> Result<Value> {
+    let wait = bool_p(p, "wait").unwrap_or(true);
+    let (work, fin) = prepare(s, p)?;
+    let span = work.span;
+    if wait || cfg!(target_arch = "wasm32") {
+        let fin = run_work(work, fin, &mut |_, _| true)?;
+        return save_transcripts(s, fin, span);
+    }
+    if let Some(job) = running_job(s) {
+        return Err(EngineError::Other(format!("a transcription is already running (job {job}); cancel it or wait for it to finish")));
+    }
+    let n = work.items.len().max(1) as u64;
+    let id = s.next_job_id();
+    let label = format!("Transcribing {} clip{}", work.items.len().max(fin.done.len()), if work.items.len().max(fin.done.len()) == 1 { "" } else { "s" });
+    let job = crate::Job::new(id, label, crate::JobKind::Other);
+    job.progress.total.store(n * 1000, std::sync::atomic::Ordering::Relaxed);
+    let result: Arc<std::sync::Mutex<Option<Result<Finished>>>> = Arc::default();
+    let run = {
+        let (prog, result) = (job.progress.clone(), result.clone());
+        move || {
+            use std::sync::atomic::Ordering;
+            *prog.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = "Transcribing…".into();
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                run_work(work, fin, &mut |item, f| {
+                    prog.done.store(item as u64 * 1000 + (f.clamp(0.0, 1.0) * 1000.0) as u64, Ordering::Relaxed);
+                    !prog.cancel.load(Ordering::Relaxed)
+                })
+            }))
+            .unwrap_or_else(|_| Err(EngineError::Other("internal error while transcribing (see the crash log)".into())));
+            *result.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(r);
+        }
+    };
+    s.jobs.push(job);
+    s.transcriptions.push(BackgroundTranscription { job: id, span, epoch: s.document_epoch, result });
+    std::thread::Builder::new().name("filmcraft-transcribe".into()).spawn(run).map_err(|e| EngineError::Other(e.to_string()))?;
+    Ok(json!({"job": id, "running": true, "cancel": "jobs.cancel"}))
 }
 
 /// Enabled audio placements, including media inside nested sequences, without recursive walks.
@@ -1110,34 +1261,6 @@ fn rename_speaker(s: &mut Session, p: &Value) -> Result<Value> {
         Ok(())
     })?;
     Ok(json!({"renamed": n}))
-}
-
-fn remove_ranges(s: &mut Session, label: &str, ranges: Vec<TimeRange>) -> Result<Value> {
-    let n = ranges.len();
-    if n == 0 {
-        return Ok(json!({"removed": 0, "ticks": 0}));
-    }
-    let total = s.edit_sequence(label, |q, ctx, _| Ok(tx::ripple_delete_ranges(q, ranges, ctx)))?;
-    Ok(json!({"removed": n, "ticks": total.0, "seconds": total.0 as f64 / TICKS_PER_SECOND as f64}))
-}
-
-fn remove_pauses(s: &mut Session, p: &Value) -> Result<Value> {
-    let words = sequence_words(s);
-    let min = Tick::from_seconds_f64(f64_p(p, "minSeconds").unwrap_or(1.0));
-    let keep = Tick::from_seconds_f64(f64_p(p, "keepSeconds").unwrap_or(0.15));
-    let ranges = tx::find_pauses(&words, min, keep, s.sequence_rate());
-    remove_ranges(s, "Remove Pauses", ranges)
-}
-
-fn remove_fillers(s: &mut Session, p: &Value) -> Result<Value> {
-    let words = sequence_words(s);
-    let fillers: Vec<String> = match p.get("fillers").and_then(Value::as_array) {
-        Some(a) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
-        None => tx::DEFAULT_FILLERS.iter().map(|f| f.to_string()).collect(),
-    };
-    let hits = tx::find_fillers(&words, &fillers);
-    let ranges = tx::filler_ranges(&words, &hits, s.sequence_rate());
-    remove_ranges(s, "Remove Filler Words", ranges)
 }
 
 fn create_captions(s: &mut Session, p: &Value) -> Result<Value> {
@@ -1398,7 +1521,7 @@ pub fn commands() -> Vec<CommandSpec> {
             "transcript.generate",
             "Transcribe…",
             &["Sequence", "Transcript"],
-            r#"{"items":[id]?,"model":"whisper-base"?,"language":"en|auto"?,"diarize":bool?,"maxSpeakers":n?,"channel":n|"mix"?,"range":{"start":tick,"end":tick}?,"inOut":bool?,"merge":bool?,"mode":"auto|whole|segmented"?,"partSeconds":0|600?}"#,
+            r#"{"items":[id]?,"model":"whisper-base"?,"language":"en|auto"?,"diarize":bool?,"maxSpeakers":n?,"channel":n|"mix"?,"range":{"start":tick,"end":tick}?,"inOut":bool?,"merge":bool?,"mode":"auto|whole|segmented"?,"partSeconds":0|600?,"wait":bool=true}"#,
             can_transcribe,
             generate,
             true,
@@ -1452,12 +1575,20 @@ pub fn commands() -> Vec<CommandSpec> {
             "transcript.removePauses",
             "Remove Pauses",
             &["Sequence", "Transcript"],
-            r#"{"minSeconds":f?,"keepSeconds":f?}"#,
+            r#"{"minSeconds":f?,"targetSeconds":f?,"keepSeconds":f?,"remember":bool?}"#,
             has_transcript,
-            remove_pauses,
+            crate::text_cleanup::remove_pauses,
             true,
         ),
-        spec("transcript.removeFillers", "Remove Filler Words", &["Sequence", "Transcript"], r#"{"fillers":[str]?}"#, has_transcript, remove_fillers, true),
+        spec(
+            "transcript.removeFillers",
+            "Remove Filler Words",
+            &["Sequence", "Transcript"],
+            r#"{"fillers":[str]|str?,"remember":bool?}"#,
+            has_transcript,
+            crate::text_cleanup::remove_fillers,
+            true,
+        ),
         spec(
             "transcript.createCaptions",
             "Create Captions from Transcript…",

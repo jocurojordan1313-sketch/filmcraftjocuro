@@ -50,6 +50,13 @@ pub(super) fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: egui::Rect) 
             return;
         }
     }
+    // a transcription running in the background: its progress and Cancel, above the transcript
+    if let Some(id) = filmcraft_engine::transcript::running_job(&app.session) {
+        Stack::new().pad(Pad::Regular).fill_width().show(&mut child, |ui, _| transcribing(app, ui, id));
+        if app.transcript_cache.content(&app.session).words.is_empty() {
+            return;
+        }
+    }
     let content = app.transcript_cache.content(&app.session);
     let words = &content.words;
     if words.is_empty() {
@@ -84,6 +91,8 @@ pub(super) fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: egui::Rect) 
                 ("lift", "transcript.lift", true),
                 ("removeFillers", "transcript.removeFillers", false),
                 ("removePauses", "transcript.removePauses", false),
+                ("curseWords", "transcript.cleanCurseWords", false),
+                ("longWords", "transcript.shortenLongWords", false),
                 ("createCaptions", "transcript.createCaptions", false),
             ]
             .into_iter()
@@ -153,4 +162,33 @@ pub(super) fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: egui::Rect) 
         });
     });
     super::run(app, ui, actions);
+}
+
+/// The background transcription's progress, with Cancel; the rest of the editor stays usable.
+fn transcribing(app: &mut FilmcraftApp, ui: &mut egui::Ui, id: u64) {
+    use craft::theme::variant::Tone;
+    use craft::ui::notices::{Notice, NoticeLayout};
+    use std::sync::atomic::Ordering;
+    let Some(job) = app.session.jobs.iter().find(|j| j.id == id) else { return };
+    let (done, total) = (job.progress.done.load(Ordering::Relaxed), job.progress.total.load(Ordering::Relaxed));
+    let stopping = job.progress.cancel.load(Ordering::Relaxed);
+    let fraction = if total > 0 { (done as f32 / total as f32).clamp(0.0, 1.0) } else { 0.0 };
+    let message = if stopping {
+        tl!("Stopping the transcription…").to_string()
+    } else {
+        tlf!("{label}: {percent}%. You can keep editing meanwhile.", label = job.label, percent = (fraction * 100.0).round() as u32)
+    };
+    let mut notice = Notice::new(Tone::Neutral, message)
+        .layout(NoticeLayout::Inline)
+        .content(craft::ui::display::Progress::new(fraction).automation_key("text.transcribing.progress"), |_| {})
+        .automation_key("text.transcribing");
+    if !stopping {
+        notice = notice.action(NoticeAction::new(tl!("Cancel")).part("cancel"));
+    }
+    let shown = notice.show(ui);
+    if shown.action == Some(0) {
+        job.progress.cancel.store(true, Ordering::Relaxed);
+    }
+    // the bar moves while nothing else does
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
 }

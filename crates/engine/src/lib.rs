@@ -72,6 +72,7 @@ pub mod speech_models;
 pub mod stabilizer;
 pub mod still_migration;
 pub mod sync;
+pub mod text_cleanup;
 pub mod transcript;
 pub mod transcript_cache;
 pub mod transcript_long;
@@ -647,6 +648,8 @@ pub struct Session {
     pub stabilizer_jobs: Vec<stabilizer::PendingStabilizer>,
     /// Yoink downloads: their links' progress, and the files still to import.
     pub yoink_jobs: Vec<yoink::YoinkJob>,
+    /// Transcriptions running in the background (`transcript.generate` with `"wait": false`).
+    pub transcriptions: Vec<transcript::BackgroundTranscription>,
     /// Reads of files the pool opens anew that land when their job finishes
     /// ([`Session::read_anew`]).
     pub(crate) pending_reads: Vec<media_watch::PendingReads>,
@@ -807,6 +810,7 @@ impl Session {
             scene_jobs: Vec::new(),
             stabilizer_jobs: Vec::new(),
             yoink_jobs: Vec::new(),
+            transcriptions: Vec::new(),
             pending_reads: Vec::new(),
             presets: Default::default(),
             caption_style_presets: Default::default(),
@@ -914,6 +918,7 @@ impl Session {
         scene_detect::poll(self);
         stabilizer::poll(self);
         yoink::poll(self);
+        transcript::poll(self);
         self.poll_reads();
         export_tools::pump_queue(self, false);
         panels::log_jobs(self);
@@ -1824,6 +1829,8 @@ mod still_migration_tests;
 mod stored_paths_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod text_cleanup_tests;
 #[cfg(test)]
 mod timeline_move_tests;
 #[cfg(test)]

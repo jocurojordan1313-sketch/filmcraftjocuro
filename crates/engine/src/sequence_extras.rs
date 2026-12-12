@@ -297,7 +297,7 @@ pub(crate) fn transcribe_params(s: &Session, p: &Value) -> Result<Value> {
         return Err(EngineError::Other("there are no audio clips to transcribe".into()));
     }
     let mut params = json!({"items": items});
-    for k in ["language", "diarize", "maxSpeakers", "model", "mode", "partSeconds"] {
+    for k in ["language", "diarize", "maxSpeakers", "model", "mode", "partSeconds", "wait"] {
         if let Some(v) = p.get(k) {
             params[k] = v.clone();
         }
