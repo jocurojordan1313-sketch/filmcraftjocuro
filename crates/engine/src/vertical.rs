@@ -19,6 +19,9 @@ use filmcraft_project::effect::find_effect;
 use filmcraft_project::{
     ClipId, EffectInstance, FrameSlot, Framing, Param, ParamValue, Project, Sequence, Track, TrackId, TrackItem, TrackKind, par_ratio, sane_par,
 };
+use std::collections::HashMap;
+
+use filmcraft_project::ItemId;
 use serde_json::{Value, json};
 
 use crate::commands::{CommandSpec, NamedKeys, bad, bool_p, clip_p, f64_p, has_seq, item_p, str_p, time_p, u64_p};
@@ -108,6 +111,8 @@ pub(crate) fn reframe(project: &Project, seq: &mut Sequence, only: Option<&[Clip
     let frame = (seq.settings.width as f64, seq.settings.height as f64);
     let seq_par = sane_par(seq.settings.par);
     let mut out = Reframed::default();
+    // camera paths, worked out once per camera
+    let mut paths: HashMap<(ItemId, u32), Vec<(f64, f64, f64)>> = HashMap::new();
     for tr in seq.video_tracks.iter_mut().filter(|t| !t.locked) {
         for it in tr.items.iter_mut() {
             if only.is_some_and(|o| !o.contains(&it.id)) {
@@ -115,13 +120,16 @@ pub(crate) fn reframe(project: &Project, seq: &mut Sequence, only: Option<&[Clip
             }
             let Some(sel) = it.multicam.filter(|m| m.enabled) else { continue };
             let Some(nested) = project.sequence(it.item) else { continue };
-            let framing = nested.multicam.as_ref().and_then(|mc| mc.cameras.get(sel.angle as usize)).and_then(|c| c.framing);
-            if framing.is_none() && sel.slot.is_full() && !force {
+            let cam = nested.multicam.as_ref().and_then(|mc| mc.cameras.get(sel.angle as usize));
+            let framing = cam.and_then(|c| c.framing);
+            let faces = cam.and_then(|c| c.faces.as_ref()).filter(|f| f.found_any());
+            if framing.is_none() && faces.is_none() && sel.slot.is_full() && !force {
                 continue;
             }
             let src = (nested.settings.width as f64, nested.settings.height as f64);
             let par = par_ratio(sane_par(nested.settings.par)) / par_ratio(seq_par);
-            match place_clip(it, src, frame, par, sel.slot, framing.unwrap_or_default()) {
+            let path = faces.map(|f| paths.entry((it.item, sel.angle)).or_insert_with(|| crate::facetrack::camera_path(f)).clone());
+            match place_clip(it, src, frame, par, sel.slot, framing.unwrap_or_default(), path.as_deref()) {
                 Some(true) => out.framed += 1,
                 Some(false) => out.animated += 1,
                 None => {}
@@ -136,12 +144,30 @@ fn is_animated(it: &TrackItem, effect: &str, params: &[&str]) -> bool {
 }
 
 /// Set one clip's Motion (and Crop) for its slot. Some(false): keyframed, left alone; None: the
-/// sizes are unusable.
-fn place_clip(it: &mut TrackItem, src: (f64, f64), frame: (f64, f64), par: f64, slot: FrameSlot, framing: Framing) -> Option<bool> {
-    if is_animated(it, "motion", &["position", "scale", "scale_width", "anchor"]) || (!slot.is_full() && is_animated(it, "crop", &["top", "bottom"])) {
+/// sizes are unusable. With a face path (its camera follows a face), Position is keyframed along
+/// the path: the clip's keyframes are the camera's to set, so earlier ones are replaced.
+fn place_clip(
+    it: &mut TrackItem,
+    src: (f64, f64),
+    frame: (f64, f64),
+    par: f64,
+    slot: FrameSlot,
+    framing: Framing,
+    path: Option<&[(f64, f64, f64)]>,
+) -> Option<bool> {
+    let path = path.filter(|p| !p.is_empty());
+    if path.is_none()
+        && (is_animated(it, "motion", &["position", "scale", "scale_width", "anchor"]) || (!slot.is_full() && is_animated(it, "crop", &["top", "bottom"])))
+    {
         return Some(false);
     }
     let anchor = it.effect("motion").map(|m| m.vec2_at("anchor", filmcraft_time::Tick(0))).map_or((f64::NAN, f64::NAN), |a| (a.x, a.y));
+    // a face path that starts somewhere sets where the static parts (scale, crop) are worked out
+    let framing = match path.and_then(|p| p.first()) {
+        Some(&(_, x, y)) if slot.is_full() => Framing { x, y: headroom(src, frame, par, slot, framing.zoom, y), ..framing },
+        Some(&(_, x, _)) => Framing { x, ..framing },
+        None => framing,
+    };
     let pl = placement(src, anchor, frame, par, slot, framing)?;
     if it.effect("motion").is_none() {
         let m = find_effect("motion")?.instance();
@@ -153,6 +179,20 @@ fn place_clip(it: &mut TrackItem, src: (f64, f64), frame: (f64, f64), par: f64, 
         m.params.insert(k.to_string(), Param::new(v));
     };
     set(m, "position", ParamValue::Vec2(Vec2::new(pl.position.0, pl.position.1)));
+    if let Some(path) = path {
+        // stacked halves keep their height (their crop is worked out for it); the whole frame
+        // follows the face both ways
+        let keys = crate::facetrack::clip_points(it, path);
+        let m = it.effect_mut("motion")?;
+        let pos = m.params.get_mut("position")?;
+        for (t, x, y) in keys {
+            let f = if slot.is_full() { Framing { x, y: headroom(src, frame, par, slot, framing.zoom, y), ..framing } } else { Framing { x, ..framing } };
+            if let Some(p) = placement(src, anchor, frame, par, slot, f) {
+                pos.put_keyframe(t, ParamValue::Vec2(Vec2::new(p.position.0, p.position.1)));
+            }
+        }
+    }
+    let m = it.effect_mut("motion")?;
     set(m, "scale", ParamValue::Float(pl.scale * 100.0));
     set(m, "scale_width", ParamValue::Float(pl.scale * 100.0));
     set(m, "uniform_scale", ParamValue::Bool(true));
@@ -167,6 +207,52 @@ fn place_clip(it: &mut TrackItem, src: (f64, f64), frame: (f64, f64), par: f64, 
         set(c, "bottom", ParamValue::Float(bottom * 100.0));
     }
     Some(true)
+}
+
+/// The framing point that puts a face whose centre is at `y` (fraction of the picture) a little
+/// above the middle of the window, where a speaker's eyes sit comfortably in a vertical frame.
+fn headroom(src: (f64, f64), frame: (f64, f64), par: f64, slot: FrameSlot, zoom: f64, y: f64) -> f64 {
+    let ((w, h), (fw, fh)) = (src, frame);
+    let (_, _, ww, wh) = window(slot, fw, fh);
+    if ![w, h, ww, wh, par].iter().all(|v| v.is_finite() && *v > 0.0) {
+        return y;
+    }
+    let s = (ww / (w * par)).max(wh / h) * Framing { x: 0.5, y: 0.5, zoom }.sanitized().zoom;
+    // the window's height as a fraction of the picture; the face goes 12 % of it above centre
+    let window_h = (wh / s / h).min(1.0);
+    (y + 0.12 * window_h).clamp(0.0, 1.0)
+}
+
+/// Keyframe an ordinary clip's Motion so it fills the frame (times `zoom`) around a face path
+/// (in the clip's media time): Position follows the path; Scale stays. The keyframes it made, 0
+/// when the path is empty (the clip is then left as it was).
+pub(crate) fn follow(it: &mut TrackItem, src: (f64, f64), frame: (f64, f64), par: f64, zoom: f64, path: &[(f64, f64, f64)]) -> usize {
+    if path.is_empty() {
+        return 0;
+    }
+    unfollow(it);
+    if let Some(m) = it.effect_mut("motion") {
+        for k in ["position", "scale", "scale_width", "anchor"] {
+            if let Some(p) = m.params.get_mut(k) {
+                p.keyframes.clear();
+            }
+        }
+    }
+    let framing = Framing { x: 0.5, y: 0.5, zoom }.sanitized();
+    match place_clip(it, src, frame, par, FrameSlot::Full, framing, Some(path)) {
+        Some(true) => it.effect("motion").and_then(|m| m.param("position")).map_or(0, |p| p.keyframes.len()),
+        _ => 0,
+    }
+}
+
+/// Take face-following keyframes off a clip's Position, keeping the value at its start.
+pub(crate) fn unfollow(it: &mut TrackItem) {
+    if let Some(p) = it.effect_mut("motion").and_then(|m| m.params.get_mut("position"))
+        && p.is_animated()
+    {
+        p.value = p.value_at(filmcraft_time::Tick(0));
+        p.keyframes.clear();
+    }
 }
 
 /// Take a stacked clip's half-frame Crop off: the Top and Bottom it was given go back to 0, and a

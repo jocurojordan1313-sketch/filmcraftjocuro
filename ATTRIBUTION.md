@@ -25,6 +25,7 @@ iconography, images or other Adobe assets; open licences only; every asset attri
 | `crates/ui-egui/src/i18n/hi.tsv` | FilmCraft contributors | Original work: AI-assisted clean-room Hindi interface translations, shared with storytold/craft-i18n; not yet reviewed line by line by a native speaker | MIT OR Apache-2.0 |
 | `crates/ui-egui/src/i18n/ru.tsv` | FilmCraft contributors | Original work: clean-room Russian interface translation (full catalog) | MIT OR Apache-2.0 |
 | `crates/ui-egui/src/i18n/uk.tsv` | FilmCraft contributors | Original work: clean-room Ukrainian interface translations | MIT OR Apache-2.0 |
+| `crates/faces/model/ultraface-rfb.bgfd` | Linzaer (Ultra-Light-Fast-Generic-Face-Detector-1MB) | `models/onnx/version-RFB-320.onnx` from [Ultra-Light-Fast-Generic-Face-Detector-1MB @ dffdddd](https://github.com/Linzaer/Ultra-Light-Fast-Generic-Face-Detector-1MB/tree/dffdddda9794a50607cba8f318507a28c1c27cab), converted by `crates/faces/model/convert.py` | MIT (`crates/faces/model/ULTRAFACE-LICENSE`) |
 | `assets/fonts/Inter-Regular.ttf` | The Inter Project Authors | https://github.com/rsms/inter | OFL-1.1 (`assets/fonts/OFL-Inter.txt`) |
 | `assets/fonts/Inter-Medium.ttf` | The Inter Project Authors | https://github.com/rsms/inter | OFL-1.1 (`assets/fonts/OFL-Inter.txt`) |
 | `assets/fonts/Inter-SemiBold.ttf` | The Inter Project Authors | https://github.com/rsms/inter | OFL-1.1 (`assets/fonts/OFL-Inter.txt`) |

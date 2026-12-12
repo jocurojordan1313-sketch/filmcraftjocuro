@@ -41,3 +41,8 @@ stacked two-camera shots. The commands live in `crates/engine/src/vertical.rs`.
 `multicam.inspect` reports each camera's `framing` and the clip's `slot`. Agents reach the commands
 through `filmcraft-cli mcp` like any other command, and scripts through `filmcraft-cli run`, with
 lines such as `{"id":"multicam.setFraming","params":{"camera":1,"x":0.3}}`.
+
+## Following faces
+
+Instead of a fixed framing point, a camera can follow its speaker's face: see
+[face-follow.md](face-follow.md) (`multicam.trackFaces`).

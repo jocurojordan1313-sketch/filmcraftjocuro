@@ -35,6 +35,7 @@ pub mod media_pool;
 
 use media_pool::OfflineChange;
 pub mod autoswitch;
+pub mod facetrack;
 #[cfg(not(target_arch = "wasm32"))]
 mod media_queue;
 pub mod media_watch;
@@ -643,6 +644,7 @@ pub struct Session {
     pub mask_jobs: Vec<masks::PendingTrack>,
     /// Scene Edit Detection jobs whose results are applied when they finish.
     pub scene_jobs: Vec<scene_detect::PendingScene>,
+    pub face_jobs: Vec<facetrack::PendingFaces>,
     /// Warp Stabilizer analyses still running (the effect's Stabilize button).
     pub stabilizer_jobs: Vec<stabilizer::PendingStabilizer>,
     /// Yoink downloads: their links' progress, and the files still to import.
@@ -805,6 +807,7 @@ impl Session {
             media_jobs: Vec::new(),
             mask_jobs: Vec::new(),
             scene_jobs: Vec::new(),
+            face_jobs: Vec::new(),
             stabilizer_jobs: Vec::new(),
             yoink_jobs: Vec::new(),
             pending_reads: Vec::new(),
@@ -913,6 +916,7 @@ impl Session {
         masks::poll(self);
         scene_detect::poll(self);
         stabilizer::poll(self);
+        facetrack::poll(self);
         yoink::poll(self);
         self.poll_reads();
         export_tools::pump_queue(self, false);
