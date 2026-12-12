@@ -16,6 +16,7 @@
 
 use filmcraft_geom::Vec2;
 use filmcraft_project::effect::find_effect;
+use filmcraft_project::social::SocialPlatform;
 use filmcraft_project::{
     ClipId, EffectInstance, FrameSlot, Framing, Param, ParamValue, Project, Sequence, Track, TrackId, TrackItem, TrackKind, par_ratio, sane_par,
 };
@@ -110,6 +111,7 @@ pub(crate) struct Reframed {
 pub(crate) fn reframe(project: &Project, seq: &mut Sequence, only: Option<&[ClipId]>, force: bool) -> Reframed {
     let frame = (seq.settings.width as f64, seq.settings.height as f64);
     let seq_par = sane_par(seq.settings.par);
+    let safe = seq.safe_area;
     let mut out = Reframed::default();
     // camera paths, worked out once per camera
     let mut paths: HashMap<(ItemId, u32), Vec<(f64, f64, f64)>> = HashMap::new();
@@ -129,7 +131,7 @@ pub(crate) fn reframe(project: &Project, seq: &mut Sequence, only: Option<&[Clip
             let src = (nested.settings.width as f64, nested.settings.height as f64);
             let par = par_ratio(sane_par(nested.settings.par)) / par_ratio(seq_par);
             let path = faces.map(|f| paths.entry((it.item, sel.angle)).or_insert_with(|| crate::facetrack::camera_path(f)).clone());
-            match place_clip(it, src, frame, par, sel.slot, framing.unwrap_or_default(), path.as_deref()) {
+            match place_clip(it, src, frame, par, sel.slot, framing.unwrap_or_default(), path.as_deref(), safe) {
                 Some(true) => out.framed += 1,
                 Some(false) => out.animated += 1,
                 None => {}
@@ -154,6 +156,7 @@ fn place_clip(
     slot: FrameSlot,
     framing: Framing,
     path: Option<&[(f64, f64, f64)]>,
+    safe: Option<SocialPlatform>,
 ) -> Option<bool> {
     let path = path.filter(|p| !p.is_empty());
     if path.is_none()
@@ -163,9 +166,12 @@ fn place_clip(
     }
     let anchor = it.effect("motion").map(|m| m.vec2_at("anchor", filmcraft_time::Tick(0))).map_or((f64::NAN, f64::NAN), |a| (a.x, a.y));
     // a face path that starts somewhere sets where the static parts (scale, crop) are worked out
+    let aimed = |x: f64, y: f64| {
+        let (ax, ay) = aim(src, frame, par, slot, framing.zoom, (x, y), safe);
+        Framing { x: ax, y: if slot.is_full() { ay } else { framing.y }, ..framing }
+    };
     let framing = match path.and_then(|p| p.first()) {
-        Some(&(_, x, y)) if slot.is_full() => Framing { x, y: headroom(src, frame, par, slot, framing.zoom, y), ..framing },
-        Some(&(_, x, _)) => Framing { x, ..framing },
+        Some(&(_, x, y)) => aimed(x, y),
         None => framing,
     };
     let pl = placement(src, anchor, frame, par, slot, framing)?;
@@ -186,8 +192,7 @@ fn place_clip(
         let m = it.effect_mut("motion")?;
         let pos = m.params.get_mut("position")?;
         for (t, x, y) in keys {
-            let f = if slot.is_full() { Framing { x, y: headroom(src, frame, par, slot, framing.zoom, y), ..framing } } else { Framing { x, ..framing } };
-            if let Some(p) = placement(src, anchor, frame, par, slot, f) {
+            if let Some(p) = placement(src, anchor, frame, par, slot, aimed(x, y)) {
                 pos.put_keyframe(t, ParamValue::Vec2(Vec2::new(p.position.0, p.position.1)));
             }
         }
@@ -209,24 +214,39 @@ fn place_clip(
     Some(true)
 }
 
-/// The framing point that puts a face whose centre is at `y` (fraction of the picture) a little
-/// above the middle of the window, where a speaker's eyes sit comfortably in a vertical frame.
-fn headroom(src: (f64, f64), frame: (f64, f64), par: f64, slot: FrameSlot, zoom: f64, y: f64) -> f64 {
+/// The framing point (the picture point the window is centred on) that puts a face whose centre
+/// is at (`x`, `y`) (fractions of the picture) where `safe` wants it in the window: a little above
+/// the middle, and with a platform, inside the area its interface leaves clear
+/// ([`SocialPlatform::face_aim`]). A stacked half only moves across.
+fn aim(src: (f64, f64), frame: (f64, f64), par: f64, slot: FrameSlot, zoom: f64, (x, y): (f64, f64), safe: Option<SocialPlatform>) -> (f64, f64) {
     let ((w, h), (fw, fh)) = (src, frame);
     let (_, _, ww, wh) = window(slot, fw, fh);
     if ![w, h, ww, wh, par].iter().all(|v| v.is_finite() && *v > 0.0) {
-        return y;
+        return (x, y);
     }
     let s = (ww / (w * par)).max(wh / h) * Framing { x: 0.5, y: 0.5, zoom }.sanitized().zoom;
-    // the window's height as a fraction of the picture; the face goes 12 % of it above centre
-    let window_h = (wh / s / h).min(1.0);
-    (y + 0.12 * window_h).clamp(0.0, 1.0)
+    // the window's size as a fraction of the picture
+    let (window_w, window_h) = ((ww / (s * par) / w).min(1.0), (wh / s / h).min(1.0));
+    let (ax, ay) = SocialPlatform::face_aim(safe);
+    let x = (x - (ax - 0.5) * window_w).clamp(0.0, 1.0);
+    if !slot.is_full() {
+        return (x, y);
+    }
+    (x, (y - (ay - 0.5) * window_h).clamp(0.0, 1.0))
 }
 
 /// Keyframe an ordinary clip's Motion so it fills the frame (times `zoom`) around a face path
 /// (in the clip's media time): Position follows the path; Scale stays. The keyframes it made, 0
 /// when the path is empty (the clip is then left as it was).
-pub(crate) fn follow(it: &mut TrackItem, src: (f64, f64), frame: (f64, f64), par: f64, zoom: f64, path: &[(f64, f64, f64)]) -> usize {
+pub(crate) fn follow(
+    it: &mut TrackItem,
+    src: (f64, f64),
+    frame: (f64, f64),
+    par: f64,
+    zoom: f64,
+    path: &[(f64, f64, f64)],
+    safe: Option<SocialPlatform>,
+) -> usize {
     if path.is_empty() {
         return 0;
     }
@@ -239,7 +259,7 @@ pub(crate) fn follow(it: &mut TrackItem, src: (f64, f64), frame: (f64, f64), par
         }
     }
     let framing = Framing { x: 0.5, y: 0.5, zoom }.sanitized();
-    match place_clip(it, src, frame, par, FrameSlot::Full, framing, Some(path)) {
+    match place_clip(it, src, frame, par, FrameSlot::Full, framing, Some(path), safe) {
         Some(true) => it.effect("motion").and_then(|m| m.param("position")).map_or(0, |p| p.keyframes.len()),
         _ => 0,
     }

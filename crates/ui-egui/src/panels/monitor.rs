@@ -380,7 +380,8 @@ fn picture_canvas(app: &mut FilmcraftApp, ui: &mut egui::Ui, picture: PicturePas
             if mv.safe_margins && !reference && !cinema {
                 SafeMargins::new(tl!("Safe Margins")).cross().show_at(ui, body.rect);
             }
-            if let Some(platform) = mv.social_safe.filter(|_| !reference && !cinema) {
+            let social = (which == Which::Program).then(|| crate::panels::monitor_view::social_safe_now(app)).flatten();
+            if let Some(platform) = social.filter(|_| !reference && !cinema) {
                 let rect = picture_rect.unwrap_or(body.rect);
                 crate::panels::safe_zones::paint(ui, rect, platform);
             }

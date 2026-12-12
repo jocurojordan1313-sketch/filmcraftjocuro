@@ -143,11 +143,12 @@ fn settings(app: &mut FilmcraftApp, ui: &mut egui::Ui, which: Which) {
         Divider::horizontal().show(ui);
         view_row(app, ui, which, "safeMargins", tl!("Safe Margins"), view.safe_margins, true);
         if which == Which::Program {
+            let social = crate::panels::monitor_view::social_safe_now(app);
             Menu::submenu_row(ui, tl!("Social Safe Zones"), |ui, _| {
-                view_row(app, ui, which, "socialSafeZones.off", tl!("Off"), view.social_safe.is_none(), false);
+                view_row(app, ui, which, "socialSafeZones.off", tl!("Off"), social.is_none(), false);
                 Divider::horizontal().show(ui);
                 for p in crate::panels::safe_zones::SocialPlatform::ALL {
-                    view_row(app, ui, which, &format!("socialSafeZones.{}", p.id()), p.label(), view.social_safe == Some(p), false);
+                    view_row(app, ui, which, &format!("socialSafeZones.{}", p.id()), p.label(), social == Some(p), false);
                 }
             });
         }

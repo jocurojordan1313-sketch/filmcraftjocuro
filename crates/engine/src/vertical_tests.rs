@@ -232,3 +232,28 @@ fn following_a_clip_without_a_face_changes_nothing() {
     assert_eq!(v(&s, 0)[0].effects, clip.effects, "nothing was keyframed");
     assert!(s.execute("clip.followFace", json!({"clips": [clip.id.0], "zoom": 50})).is_err(), "zoom out of range");
 }
+
+#[test]
+fn a_social_safe_area_moves_a_followed_face_into_the_clear_part_of_the_frame() {
+    let (mut s, src) = vertical_session();
+    {
+        let mut p = (*s.project).clone();
+        p.sequence_mut(src).unwrap().multicam.as_mut().unwrap().cameras[0].faces = Some(face_track(0.5, 0.5));
+        s.project = std::sync::Arc::new(p);
+    }
+    s.execute("multicam.reframe", json!({})).unwrap();
+    let x_at = |s: &Session| {
+        let it = v(s, 0)[0].clone();
+        it.effect("motion").unwrap().param("position").unwrap().vec2_at(it.source_in).x
+    };
+    let plain = x_at(&s);
+    // the app's buttons run down the right, so the face goes a little left of centre
+    let r = s.execute("sequence.setSafeArea", json!({"platform": "tiktok"})).unwrap();
+    assert_eq!(r["reframedClips"], 1, "{r}");
+    assert_eq!(s.active_sequence().unwrap().safe_area, Some(filmcraft_project::social::SocialPlatform::TikTok));
+    assert!(x_at(&s) < plain, "{} then {}", plain, x_at(&s));
+    // off: back to the plain centre
+    s.execute("sequence.setSafeArea", json!({"platform": "off"})).unwrap();
+    assert!((x_at(&s) - plain).abs() < 1e-6);
+    assert!(s.execute("sequence.setSafeArea", json!({"platform": "myspace"})).is_err());
+}

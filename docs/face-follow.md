@@ -44,12 +44,19 @@ the parts of a vertical video that TikTok, Instagram Reels or YouTube Shorts cov
 interface: the bands at the top and bottom (account name, caption, tabs) and the button column at
 the right. Keep titles, captions and faces inside the outline.
 
+The choice is saved with the sequence and also steers face following: followed faces (Follow
+Faces on cameras, Follow Face on clips) are framed again, at once, so the face sits in the middle
+of the clear width and a little above the middle of the clear height. Off frames them on the plain
+frame again. With the picture already filling the frame's height, a face can only move sideways;
+zoom in (Follow Face `zoom`, camera framing zoom) to give it room to move up too.
+
 The areas are our own approximations, drawn as plain shapes from public guidance for 1080 × 1920
 uploads; the apps change their layouts, so leave a little room. The numbers are in
-`crates/ui-egui/src/panels/safe_zones.rs`.
+`crates/project/src/social.rs`.
 
 | Id | |
 |---|---|
 | `view.socialSafeZones.tiktok`, `.reels`, `.shorts` | show that platform's zones |
 | `view.socialSafeZones.off` | hide them |
 | `view.socialSafeZones` | toggle the last platform shown (`enabled` to set) |
+| `sequence.setSafeArea` | the engine command behind them: `platform` (`tiktok`, `reels`, `shorts`, `off`) and `sequence`; reports `reframedClips` and `followedClips` |

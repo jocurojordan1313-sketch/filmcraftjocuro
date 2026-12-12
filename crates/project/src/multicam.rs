@@ -71,8 +71,9 @@ pub struct Camera {
     pub faces: Option<FaceTrack>,
 }
 
-/// A camera's face track ([`Camera::faces`]): where its main face is at evenly spaced times of the
-/// multi-camera source, and how a camera path follows it.
+/// A face track: where the main face of a camera ([`Camera::faces`]) or of a media item
+/// ([`crate::Project::face_tracks`], times in media seconds) is at evenly spaced times, and how a
+/// camera path follows it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FaceTrack {
     /// `[time, x, y, height]`: the time in seconds of the multi-camera source sequence, and the
@@ -85,6 +86,12 @@ pub struct FaceTrack {
     /// How gently the framing glides after the face, in seconds (larger is slower).
     #[serde(default = "FaceTrack::default_smoothing")]
     pub smoothing: f32,
+}
+
+impl Default for FaceTrack {
+    fn default() -> Self {
+        Self { samples: Vec::new(), dead_zone: Self::DEFAULT_DEAD_ZONE, smoothing: Self::DEFAULT_SMOOTHING }
+    }
 }
 
 impl FaceTrack {

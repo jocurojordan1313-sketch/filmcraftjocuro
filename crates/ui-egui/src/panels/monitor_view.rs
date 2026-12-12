@@ -432,27 +432,37 @@ pub(crate) fn poll_guides(app: &mut FilmcraftApp, ctx: &egui::Context) {
 }
 
 /// Social Safe Zones: `which` is a platform id, `off`, or empty (toggle the last one shown, or
-/// turn on with `enabled`). What is shown now.
+/// turn on with `enabled`). The choice belongs to the active sequence (`sequence.setSafeArea`):
+/// its followed faces are framed inside the clear area, and the Program monitor shades the rest.
+/// What is shown now.
 fn social_safe(app: &mut FilmcraftApp, w: Which, which: &str, params: &Value) -> Result<Option<crate::panels::safe_zones::SocialPlatform>, String> {
     use crate::panels::safe_zones::SocialPlatform;
-    let v = view_mut(app, w);
+    let now = social_safe_now(app);
+    let last = view_mut(app, w).social_safe_last;
     let next = match which {
         "off" => None,
         "" => {
-            let on = toggled(v.social_safe.is_some(), params);
-            on.then(|| v.social_safe.or(v.social_safe_last).unwrap_or(SocialPlatform::TikTok))
+            let on = toggled(now.is_some(), params);
+            on.then(|| now.or(last).unwrap_or(SocialPlatform::TikTok))
         }
         id => {
             let p = SocialPlatform::from_id(id).ok_or_else(|| format!("unknown platform `{id}` (tiktok, reels, shorts, off)"))?;
             // choosing the one already shown turns it off, as a menu radio row does
-            if v.social_safe == Some(p) && params.get("enabled").is_none() { None } else { Some(p) }
+            if now == Some(p) && params.get("enabled").is_none() { None } else { Some(p) }
         }
     };
-    if next.is_some() {
-        v.social_safe_last = next;
+    if next != now {
+        app.session.execute("sequence.setSafeArea", json!({"platform": next.map_or("off", SocialPlatform::id)})).map_err(|e| e.to_string())?;
     }
-    v.social_safe = next;
+    if next.is_some() {
+        view_mut(app, w).social_safe_last = next;
+    }
     Ok(next)
+}
+
+/// The active sequence's Social Safe Zones platform.
+pub(crate) fn social_safe_now(app: &FilmcraftApp) -> Option<crate::panels::safe_zones::SocialPlatform> {
+    app.session.active_sequence().and_then(|q| q.safe_area)
 }
 
 /// Menu checkmark state of a `view.*` command (None = not a toggle / radio item).
@@ -482,7 +492,8 @@ pub fn checked(app: &FilmcraftApp, id: &str) -> Option<bool> {
         return Some(if z == "fit" { v.zoom.is_none() } else { ZOOMS.iter().find(|(n, _)| *n == z).is_some_and(|(_, f)| v.zoom == Some(*f)) });
     }
     if let Some(id) = rest.strip_prefix("socialSafeZones.") {
-        return Some(if id == "off" { v.social_safe.is_none() } else { v.social_safe.is_some_and(|p| p.id() == id) });
+        let now = social_safe_now(app);
+        return Some(if id == "off" { now.is_none() } else { now.is_some_and(|p| p.id() == id) });
     }
     if let Some(pattern) = rest.strip_prefix("centerGrid.") {
         return CENTER_GRID_NAMES.iter().find(|(key, _)| *key == pattern).map(|(_, pattern)| v.center_grid && v.center_grid_pattern == *pattern);
@@ -490,7 +501,7 @@ pub fn checked(app: &FilmcraftApp, id: &str) -> Option<bool> {
     match rest {
         "highQualityPlayback" => Some(v.high_quality),
         "safeMargins" => Some(v.safe_margins),
-        "socialSafeZones" => Some(v.social_safe.is_some()),
+        "socialSafeZones" => Some(social_safe_now(app).is_some()),
         "centerGrid" => Some(v.center_grid),
         "transparencyGrid" => Some(v.transparency_grid),
         "showRulers" => Some(v.show_rulers),
