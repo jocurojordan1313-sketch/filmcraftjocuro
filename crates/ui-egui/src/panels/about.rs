@@ -87,11 +87,9 @@ pub(crate) fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui) -> bool {
     open && out.closed.is_none()
 }
 
-/// The ArtCraft wordmark, black on a light interface and white on a dark one: the one source of
-/// it, for the About dialog and the Import screen.
+/// A blank picture where the original project's logo was: this copy does not carry its marks.
 pub(crate) fn wordmark() -> AboutImage {
-    AboutImage::svg("ArtCraft", include_bytes!("../../../../docs/brand/artcraft-logo.svg"))
-        .dark(include_bytes!("../../../../docs/brand/artcraft-logo-white.svg"))
+    AboutImage::svg("", br#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>"#)
 }
 
 /// The name, version and links the dialog shows: the ArtCraft Discord first and accented, then
