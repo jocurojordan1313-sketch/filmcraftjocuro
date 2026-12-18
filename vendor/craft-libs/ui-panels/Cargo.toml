@@ -1,0 +1,39 @@
+[package]
+name = "craft-ui-panels"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/storytold/craft-libs"
+rust-version = "1.95"
+description = "Sections, dialogs, docking and rails of the craft UI library"
+
+# A patched copy of craft-libs crates/ui-panels at the rev in Cargo.toml; see ../README.md. Its tests stay upstream.
+
+[lib]
+test = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+cognitive_complexity = "deny"
+too_many_arguments = "deny"
+wildcard_imports = "deny"
+
+[features]
+suite = ["testing", "craft-ui-widgets/suite"]
+default = []
+testing = ["craft-ui-widgets/testing"]
+
+[dependencies]
+craft-ui-widgets = { git = "https://github.com/storytold/craft-libs", rev = "f9bc79a98c309c908380f4b75015384ba6ccc324" }
+craft-behavior = { git = "https://github.com/storytold/craft-libs", rev = "f9bc79a98c309c908380f4b75015384ba6ccc324" }
+craft-keymap = { git = "https://github.com/storytold/craft-libs", rev = "f9bc79a98c309c908380f4b75015384ba6ccc324", features = ["egui"] }
+craft-theme = { git = "https://github.com/storytold/craft-libs", rev = "f9bc79a98c309c908380f4b75015384ba6ccc324" }
+craft-ui-macros = { git = "https://github.com/storytold/craft-libs", rev = "f9bc79a98c309c908380f4b75015384ba6ccc324" }
+egui = { version = "0.37", default-features = false }
+craft-host = { git = "https://github.com/storytold/craft-libs", rev = "f9bc79a98c309c908380f4b75015384ba6ccc324" }
+craft-quit = { git = "https://github.com/storytold/craft-libs", rev = "f9bc79a98c309c908380f4b75015384ba6ccc324" }
+craft-i18n = { git = "https://github.com/storytold/craft-libs", rev = "f9bc79a98c309c908380f4b75015384ba6ccc324", features = ["collate"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

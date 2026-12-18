@@ -12,3 +12,7 @@ __pycache__/
 /.nightly-input
 /craft-i18n
 /craft-fonts
+
+# Standalone test runs of the patched craft-libs crates
+/vendor/craft-libs/*/target/
+/vendor/craft-libs/*/Cargo.lock

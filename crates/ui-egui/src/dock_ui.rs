@@ -370,6 +370,9 @@ impl FilmcraftApp {
             .close_others_item(true)
             .float_on_empty_drop(false)
             .title_bar_docks(false)
+            // Bin Goblin: a drop on the left or right side of a floating window's group joins the panels to that
+            // window as a column beside it, so separate windows combine into one wider window.
+            .join_floating_sides(true)
             .wheel_selects_tabs(true);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body).id_salt("filmcraft-dock-area"));
         child.set_clip_rect(body.intersect(ui.clip_rect()));
