@@ -464,7 +464,7 @@ fn a_multicam_clip_showing_itself_plans_and_renders_to_an_end() {
     let a = p.new_sequence("a", SequenceSettings::default(), 1, 0, None);
     let rate = FrameRate::default();
     let mut it = p.make_track_item(a, TrackKind::Video, Tick::ZERO, TimeRange::new(Tick::ZERO, Tick(TICKS_PER_SECOND)), rate).unwrap();
-    it.multicam = Some(filmcraft_project::multicam::MulticamSel { enabled: true, angle: 0 });
+    it.multicam = Some(filmcraft_project::multicam::MulticamSel { enabled: true, angle: 0, slot: Default::default() });
     p.sequence_mut(a).unwrap().video_tracks[0].items.push(it);
     let opts = RenderOptions { scale: 0.1, ..Default::default() };
     let sources = SourceMap::default();

@@ -1,7 +1,8 @@
 //! Multi-camera monitor and Synchronize, Merge Clips and Create Multi-Camera dialogs.
 //!
 //! Automation keys: `program.multicam`, `.angle.<n>`, `.record`, `.pagePrev`, `.pageNext`;
-//! `sync.*`, `merge.*`, `mcam.*`, and `editCameras.{enabled,thumb,name}.<angle>`.
+//! `sync.*`, `merge.*`, `mcam.*`, `editCameras.{enabled,thumb,name}.<angle>`, `framing.{x,y,zoom,clear}`
+//! (Camera Framing) and `stack.{top,bottom}` (Stack Two Cameras).
 
 use std::sync::{Arc, Mutex};
 
@@ -56,6 +57,8 @@ pub(crate) fn route(app: &mut FilmcraftApp, ctx: &egui::Context, id: &str, param
             let owner = EditCamerasOwner { src, count: names.len(), thumbs };
             return Some(command_forms::open(app, ctx, form, Box::new(owner)).map(|_| json!({"dialog": "editCameras", "sequence": src.0})));
         }
+        "multicam.framingDialog" => return Some(open_framing(app, ctx)),
+        "multicam.stackDialog" => return Some(open_stack(app, ctx)),
         "multicam.recordToggle" => {
             app.ui.multicam_record = params.get("enabled").and_then(Value::as_bool).unwrap_or(!app.ui.multicam_record);
             app.ui.status = if app.ui.multicam_record { tl!("Multi-Camera Record on") } else { tl!("Multi-Camera Record off") }.to_string();
@@ -516,5 +519,107 @@ fn end_pass(app: &mut FilmcraftApp) {
         Ok(v) if v["cuts"].as_u64().unwrap_or(0) > 0 => app.ui.status = tlf!("Recorded {n} multi-camera cut(s)", n = v["cuts"]),
         Ok(_) => {}
         Err(e) => app.ui.status = e.to_string(),
+    }
+}
+
+// ---------------------------------------------------------------- vertical framing
+
+/// The multi-camera clip at the playhead: its source, the angle it shows and the source's cameras.
+fn clip_at_playhead(app: &FilmcraftApp) -> Result<(ItemId, u32, filmcraft_project::MulticamSource), String> {
+    let (_, clip) = filmcraft_engine::multicam::multicam_clip_at(&app.session, app.session.playhead())
+        .ok_or_else(|| tl!("No multi-camera clip at the playhead").to_string())?;
+    let cams = app.session.project.sequence(clip.item).map(|q| q.cameras()).ok_or_else(|| tl!("No multi-camera clip at the playhead").to_string())?;
+    Ok((clip.item, clip.multicam.map_or(0, |m| m.angle), cams))
+}
+
+/// Camera Framing…: where the camera showing at the playhead is framed, for vertical shorts.
+fn open_framing(app: &mut FilmcraftApp, ctx: &egui::Context) -> Result<Value, String> {
+    let (src, angle, cams) = clip_at_playhead(app)?;
+    let name = cams.cameras.get(angle as usize).map(|c| c.name.clone()).unwrap_or_default();
+    let f = cams.cameras.get(angle as usize).and_then(|c| c.framing).unwrap_or_default();
+    let rows = vec![
+        Param::read_only_text("camera", tl!("Camera"), name).full_width(),
+        Param::read_only_text("hint", "", tl!("Every clip of this camera is framed the same way. Switch cameras with keys 1–9 to frame another.")).full_width(),
+        Param::new("x", tl!("Horizontal centre"), ParamKind::number(Some(0.0), Some(100.0), (f.x * 100.0).round(), 1.0, 0)).unit(UnitKind::Percent),
+        Param::new("y", tl!("Vertical centre"), ParamKind::number(Some(0.0), Some(100.0), (f.y * 100.0).round(), 1.0, 0)).unit(UnitKind::Percent),
+        Param::new("zoom", tl!("Zoom"), ParamKind::number(Some(100.0), Some(1000.0), (f.zoom * 100.0).round(), 5.0, 0)).unit(UnitKind::Percent),
+        Param::new("clear", tl!("No framing (clips keep their own Motion)"), ParamKind::bool(false)),
+    ];
+    let form = HostedParamDialog::new(ctx, "framing", DialogFields::new(), move |fields| {
+        ParamDialog::new("framing", tl!("Camera Framing"), rows.clone()).values(Bind::bound(fields)).accent_ok(true)
+    });
+    command_forms::open(app, ctx, form, Box::new(FramingOwner { src, angle })).map(|_| json!({"dialog": "framing", "sequence": src.0, "angle": angle}))
+}
+
+struct FramingOwner {
+    src: ItemId,
+    angle: u32,
+}
+
+impl FormOwner for FramingOwner {
+    fn accept(&mut self, app: &mut FilmcraftApp, _: &egui::Context, result: &ParamResult) -> Accepted {
+        let fields = &result.fields;
+        let mut p = json!({"sequence": self.src.0, "angle": self.angle});
+        if fields.bool("clear").unwrap_or(false) {
+            p["clear"] = json!(true);
+        } else {
+            p["x"] = json!(fields.number("x").unwrap_or(50.0) / 100.0);
+            p["y"] = json!(fields.number("y").unwrap_or(50.0) / 100.0);
+            p["zoom"] = json!(fields.number("zoom").unwrap_or(100.0) / 100.0);
+        }
+        match app.session.execute("multicam.setFraming", p) {
+            Ok(v) => {
+                app.ui.status = match v["skippedKeyframed"].as_u64().unwrap_or(0) {
+                    0 => tlf!("Reframed {n} clip(s)", n = v["reframed"]),
+                    k => tlf!("Reframed {n} clip(s); {k} clip(s) with keyframed Motion left alone", n = v["reframed"], k),
+                };
+                Accepted::Close
+            }
+            Err(e) => Accepted::Refused(e.to_string()),
+        }
+    }
+}
+
+/// Stack Two Cameras…: one camera in the top half and another in the bottom half.
+fn open_stack(app: &mut FilmcraftApp, ctx: &egui::Context) -> Result<Value, String> {
+    let (src, angle, cams) = clip_at_playhead(app)?;
+    let shown = cams.shown_angles();
+    if shown.len() < 2 {
+        return Err(tl!("Stacking needs two cameras").to_string());
+    }
+    let options: Vec<(String, craft::ui::runtime::env::Label)> =
+        shown.iter().map(|a| (a.to_string(), cams.cameras.get(*a).map(|c| c.name.clone()).unwrap_or_default().into())).collect();
+    let bottom = angle as usize;
+    let top = shown.iter().copied().find(|a| *a != bottom).unwrap_or(bottom);
+    let rows = vec![
+        Param::new("top", tl!("Top half"), ParamKind::choice(options.clone(), Some(top.to_string()))),
+        Param::new("bottom", tl!("Bottom half"), ParamKind::choice(options, Some(bottom.to_string()))),
+        Param::read_only_text("hint", "", tl!("The clip at the playhead becomes the bottom half; a copy on the track above shows the top half.")).full_width(),
+    ];
+    let form = HostedParamDialog::new(ctx, "stack", DialogFields::new(), move |fields| {
+        ParamDialog::new("stack", tl!("Stack Two Cameras"), rows.clone()).values(Bind::bound(fields)).accent_ok(true)
+    });
+    command_forms::open(app, ctx, form, Box::new(StackOwner)).map(|_| json!({"dialog": "stack", "sequence": src.0}))
+}
+
+struct StackOwner;
+
+impl FormOwner for StackOwner {
+    fn accept(&mut self, app: &mut FilmcraftApp, _: &egui::Context, result: &ParamResult) -> Accepted {
+        let angle = |k: &str| result.fields.text(k).and_then(|t| t.parse::<u64>().ok());
+        let mut p = json!({});
+        if let Some(a) = angle("top") {
+            p["topAngle"] = json!(a);
+        }
+        if let Some(a) = angle("bottom") {
+            p["bottomAngle"] = json!(a);
+        }
+        match app.session.execute("multicam.stack", p) {
+            Ok(_) => {
+                app.ui.status = tl!("Stacked two cameras").to_string();
+                Accepted::Close
+            }
+            Err(e) => Accepted::Refused(e.to_string()),
+        }
     }
 }

@@ -141,6 +141,8 @@ pub const UI_COMMANDS: &[UiCommand] = &[
     uic!("multicam.toggleView", "Multi-Camera View", ["View"], Some("Shift+0")),
     uic!("multicam.recordToggle", "Multi-Camera Record On/Off Toggle", [], Some("0")),
     uic!("multicam.editCamerasDialog", "Edit Cameras…", [], None),
+    uic!("multicam.framingDialog", "Camera Framing…", ["Clip", "Multi-Camera"], None),
+    uic!("multicam.stackDialog", "Stack Two Cameras…", ["Clip", "Multi-Camera"], None),
     uic!("voiceover.recordToggle", "Voice-over Record", [], None),
     uic!("voiceover.settingsDialog", "Voice-Over Record Settings…", [], None),
     // ids follow `ThemeKind`, labels follow Settings ▸ Appearance ▸ Color Theme (`darkest`, `dark`, `light`)

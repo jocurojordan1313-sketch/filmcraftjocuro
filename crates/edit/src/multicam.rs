@@ -273,5 +273,5 @@ pub fn replace_with(seq: &mut Sequence, clip: ClipId, pieces: Vec<(TrackId, Trac
 
 /// The multi-camera selection a freshly edited multi-camera clip gets.
 pub fn default_sel(angle: u32) -> MulticamSel {
-    MulticamSel { enabled: true, angle }
+    MulticamSel { enabled: true, angle, slot: Default::default() }
 }

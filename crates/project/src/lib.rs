@@ -44,7 +44,7 @@ pub use graphic_design::{CharStyle, GraphicMeta, LayerExtra, Pin, PinTarget, Rol
 pub use keyframe::{Interpolation, Keyframe, Param, ParamValue};
 pub use mask::{Mask, MaskMode, MaskPath, MaskVertex, TrackMethod};
 pub use mixer::{AutomationMode, InputMap, MixerStrip, TrackSend};
-pub use multicam::{Camera, MergedClip, MulticamAudio, MulticamSel, MulticamSource};
+pub use multicam::{Camera, FrameSlot, Framing, MergedClip, MulticamAudio, MulticamSel, MulticamSource};
 pub use narration::{Narration, VocalPitch};
 pub use script::{
     ScriptColor, ScriptDocument, ScriptElement, ScriptLine, ScriptLineColor, ScriptLineId, ScriptMark, ScriptMarkId, ScriptSlate, ScriptSlateId, ScriptTake,
@@ -491,8 +491,11 @@ impl Project {
             effects.extend(sg.layers.iter().cloned());
         }
         // a multi-camera source sequence edits in as a multi-camera clip showing its first angle
-        let multicam =
-            it.as_sequence().and_then(|q| q.multicam.as_ref()).map(|m| MulticamSel { enabled: true, angle: m.first_video_angle().unwrap_or(0) as u32 });
+        let multicam = it.as_sequence().and_then(|q| q.multicam.as_ref()).map(|m| MulticamSel {
+            enabled: true,
+            angle: m.first_video_angle().unwrap_or(0) as u32,
+            slot: FrameSlot::Full,
+        });
         let source_channels = if kind == TrackKind::Audio {
             self.resolve_media(item).and_then(|(_, m, _)| m.interpret.audio_channels.as_ref()).and_then(|a| a.clips.first().cloned()).unwrap_or_default()
         } else {
